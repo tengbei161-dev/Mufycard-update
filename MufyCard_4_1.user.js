@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         MufyCard 4.2.3
+// @name         MufyCard 4.3.7
 // @namespace    local.mufy.custom.scanner
-// @version      4.2.3
-// @description  MufyCard 4.2.3 扩展衣柜导入格式，支持 JSON、Word、PDF 与常见文本格式
+// @version      4.3.7
+// @description  MufyCard 4.3.7 
 // @updateURL    https://raw.githubusercontent.com/tengbei161-dev/Mufycard-update/refs/heads/main/MufyCard_4_1.meta.js
 // @downloadURL  https://raw.githubusercontent.com/tengbei161-dev/Mufycard-update/refs/heads/main/MufyCard_4_1.user.js
 // @match        https://chat.mufy.ai/*
@@ -15,7 +15,12 @@
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @grant        GM.listValues
+// @grant        GM.deleteValue
+// @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
+// @connect      *
 // @run-at       document-start
+// @noframes
 // ==/UserScript==
 // 源：Anlyra%，禁二改、二传、任何商业化用途，感谢喜欢
 
@@ -208,6 +213,11 @@
     .command-card button { flex:0 0 auto; border:1px solid var(--border); border-radius:7px; padding:6px 8px; background:#302a48; color:#f2efff; }
     #wardrobe-page { display:none; flex:1; min-height:0; overflow:hidden; flex-direction:column; }
     #wardrobe-page.active { display:flex; }
+    .wardrobe-detail button:disabled{opacity:.3;cursor:default}
+    .drag-handle{flex:none;width:34px;height:34px;display:flex;align-items:center;justify-content:center;font-size:20px;color:#bdb6d6;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;border-radius:8px}
+    .drag-handle:active{background:#ffffff14;cursor:grabbing}
+    [data-sort-row].sort-dragging{position:relative;z-index:5;background:#3a3550;box-shadow:0 6px 18px #0009;opacity:.95}
+    .sticker-card{position:relative}.sticker-del{position:absolute;top:4px;right:4px;width:26px;height:26px;padding:0;border-radius:50%;border:1px solid #ffffff30;background:#000000a6;color:#fff;font-size:12px;line-height:1;cursor:pointer;z-index:2}
     .sticker-layout{display:flex;flex:1;min-height:0;overflow:hidden}.sticker-cats{width:72px;flex:0 0 72px;overflow:auto;border-right:1px solid var(--border);padding:7px 5px;display:flex;flex-direction:column;gap:6px}.sticker-cat{border:0;border-left:3px solid transparent;background:#ffffff08;color:var(--fg);padding:9px 4px;border-radius:0 8px 8px 0;font-size:11px;overflow-wrap:anywhere}.sticker-cat.active{border-left-color:#b7a1f2;background:#8b73cb25}.sticker-content{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}.sticker-grid{overflow-y:auto;overflow-x:hidden;min-height:0;height:0;flex:1 1 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:max-content;align-content:start;align-items:start;gap:8px;padding:8px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}.sticker-card{box-sizing:border-box;aspect-ratio:1/1;width:100%;min-width:0;min-height:0;align-self:start;border:1px solid var(--border);border-radius:9px;overflow:hidden;background:#17151e;position:relative;display:flex;flex-direction:column}.sticker-preview{flex:1 1 0;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;background:#17151e;overflow:hidden}.sticker-preview img{display:block;width:100%;height:100%;min-width:0;min-height:0;object-fit:contain}.sticker-actions{box-sizing:border-box;flex:0 0 30px;min-height:30px;display:flex;flex-direction:row;align-items:center;gap:4px;padding:3px 4px;background:#17151e}.sticker-actions button{box-sizing:border-box;height:24px;min-height:24px;max-height:24px;min-width:0;margin:0;padding:2px 4px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:6px!important;color:#fff!important;box-shadow:none!important}.sticker-copy{flex:1 1 0;font-size:10px;font-weight:650;background:transparent!important;border:1px solid #75659b!important;color:#fff!important}.sticker-edit{flex:0 0 42px;width:42px;font-size:10px;background:#51416f!important;border:1px solid #75659b!important;color:#fff!important}.sticker-select{position:absolute;top:6px;left:6px;width:20px;height:20px;z-index:2}    .avatar-tools{display:flex;gap:5px;flex-wrap:wrap;align-items:center;padding:7px;border-bottom:1px solid var(--border);flex:0 0 auto}.avatar-tools button{border:1px solid var(--border);border-radius:7px;padding:6px 8px;background:#302a48;color:#f2efff;font-size:10px}.avatar-tools span{margin-left:auto;font-size:10px;color:var(--dim)}
     .avatar-file-picker{position:relative;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--border);border-radius:7px;padding:6px 8px;background:#302a48;color:#f2efff;font-size:10px;line-height:1.5;cursor:pointer;overflow:hidden;touch-action:manipulation}.avatar-file-picker input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;display:block;margin:0;padding:0;border:0;cursor:pointer;font-size:100px}
     .avatar-layout{display:flex;flex:1 1 0;min-height:0;overflow:hidden}
@@ -246,6 +256,13 @@
     .wardrobe-card .wardrobe-name { font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .wardrobe-card .wardrobe-desc { color:var(--dim); font-size:11px; line-height:1.35; height:2.7em; overflow:hidden; margin-top:4px; overflow-wrap:anywhere; }
     .wardrobe-card .wardrobe-copy { display:block; width:100%; margin-top:4px; padding:3px 7px; border:0 !important; background:transparent !important; box-shadow:none !important; color:#aaa4c8 !important; font-size:10px; }
+    /* 4.2.7：收藏夹页、聊天辅助页的按钮与输入框（与其他页面一致的深色样式） */
+    #diag-result-card button, #diag-root button, #chat-assist-root button, #folder-list button, #chat-tools-dialog button { border:1px solid #514b7d; border-radius:7px; padding:7px 10px; background:#302a48; color:#f2efff; font-size:12px; cursor:pointer; -webkit-appearance:none; appearance:none; }
+    #chat-assist-root button:disabled, #folder-list button:disabled { opacity:.45; cursor:default; }
+    #diag-result-card input[type=url], #diag-result-card input[type=email], #diag-root input[type=search], #diag-root input[type=url], #diag-root input[type=email], #chat-assist-root input[type=search], #chat-assist-root input[type=url], #folder-search { box-sizing:border-box; border:1px solid var(--border); border-radius:7px; padding:7px 9px; background:#15151b; color:var(--fg); -webkit-appearance:none; appearance:none; }
+    #chat-assist-root input::placeholder, #folder-search::placeholder { color:var(--dim); }
+    #folder-list mark { background:#b7a1f2; color:#1a1530; border-radius:3px; padding:0 1px; }
+    #folder-list a:active, #chat-assist-root button:active { background:#51458f; }
     .wardrobe-detail-backdrop { position:absolute; inset:0; z-index:5; display:flex; align-items:center; justify-content:center; padding:14px; background:#0009; }
     .wardrobe-detail { width:100%; max-height:90%; overflow:auto; border:1px solid var(--border); border-radius:14px; background:#202027; box-shadow:0 12px 36px #0009; padding:10px; }
     .author-organizer-box { max-height:90%; display:flex; flex-direction:column; overflow:auto; gap:7px; }
@@ -275,6 +292,7 @@
     #panel .wardrobe-head strong, #panel .wardrobe-desc, #panel .detail-desc, #panel .wardrobe-detail strong { color:#f2f2f5 !important; }
     #panel .wardrobe-card .wardrobe-thumb { object-position: center 42%; }
     .wardrobe-card.is-selected { outline:2px solid #9a8cff; background:#8b7bff22; }
+    .wardrobe-cattag { position:absolute; top:6px; right:6px; z-index:2; max-width:62%; padding:2px 7px; border-radius:999px; background:#000000a8; border:1px solid #ffffff2e; color:#f1edff; font-size:10px; line-height:1.5; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none; }
     .wardrobe-select-box { position:absolute; top:7px; left:7px; z-index:2; width:22px !important; height:22px; accent-color:#8b7bff; }
     .wardrobe-bulk-status { align-self:center; color:#c9c9d4 !important; font-size:11px; }
     .wardrobe-music { flex:0 0 auto; padding:8px; border-top:1px solid var(--border); background:#ffffff05; display:grid; gap:6px; }
@@ -285,6 +303,21 @@
     .wardrobe-music .music-status { color:#aaaab8 !important; font-size:11px; overflow-wrap:anywhere; }
     .wardrobe-music input[type=range] { width:74px; }
     .archive-toolbar { padding:6px 8px 4px; border-bottom:1px solid var(--border); display:flex; flex-direction:column; gap:6px; }
+    .chat-search-row { display:flex; gap:6px; align-items:center; }
+    .chat-search-row .search-box { flex:1 1 auto; min-width:0; font-size:16px; }
+    .chat-search-row button, .chat-search-row select { flex:0 0 auto; border:1px solid #6558a5; border-radius:7px; background:#3b326c; color:#fff; padding:6px 10px; font-size:12px; cursor:pointer; -webkit-appearance:none; appearance:none; }
+    .chat-search-row select { flex:1 1 auto; background:#22222c; border-color:#4b4b5b; }
+    .chat-search-row button:disabled { opacity:.55; }
+    .chat-results { border:1px solid #6558a5; border-radius:10px; background:#1b1928; padding:8px; display:grid; gap:8px; }
+    .chat-results-head { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; color:#d2c9ff; }
+    .chat-results-head button { border:1px solid #514965; border-radius:7px; background:#282631; color:#e8e3f4; padding:5px 9px; font-size:11px; }
+    .chat-hit { border:1px solid #ffffff14; border-radius:8px; background:#171622; padding:8px; display:grid; gap:4px; font-size:12px; line-height:1.5; }
+    .chat-hit-where { color:#b7a1f2; font-weight:700; overflow-wrap:anywhere; }
+    .chat-hit-ctx { color:#8e8e9e; overflow-wrap:anywhere; }
+    .chat-hit-main { color:#f2efff; overflow-wrap:anywhere; }
+    .chat-hit-main mark { background:#b7a1f2; color:#1a1530; border-radius:3px; padding:0 1px; }
+    .chat-hit a { color:#d2c9ff; font-size:11px; justify-self:start; }
+    .rounds-line { margin-top:4px; font-size:11px; color:#b7a1f2; }
     .toolbar { padding: 2px 7px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; }
     .scan-controls { display:flex; width:100%; gap:0; overflow:hidden; border-radius:8px; }
     .scan-controls.single .btn-scan { flex:1; border-radius:8px; }
@@ -499,7 +532,7 @@
       tx.onerror = () => { const err = tx.error; db.close(); reject(err || new Error('共享扫描快照读取事务失败')); };
     });
   }
-  async function writeSharedScanSnapshot(raw) {
+  async function writeSharedScanSnapshot(raw, verify = true) {
     const db = await openSharedScanDB();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(SHARED_SCAN_DB_STORE, 'readwrite');
@@ -508,6 +541,7 @@
       tx.onerror = () => reject(tx.error || new Error('共享扫描快照写入失败'));
       tx.onabort = () => reject(tx.error || new Error('共享扫描快照写入中断'));
     }).finally(() => db.close());
+    if (!verify) return true;
     const verified = await readSharedScanSnapshot();
     if (verified !== raw) throw new Error('共享扫描快照回读校验不一致');
     return true;
@@ -564,10 +598,12 @@
     return successes.length > 0;
   }
   function persistentRemove(key) {
-    try { if (typeof GM !== 'undefined' && typeof GM.deleteValue === 'function') Promise.resolve(GM.deleteValue(key)).catch(() => {}); } catch (_) {}
-    try { if (typeof GM_deleteValue === 'function') Promise.resolve(GM_deleteValue(key)).catch(() => {}); } catch (_) {}
+    const jobs = [];
+    try { if (typeof GM !== 'undefined' && typeof GM.deleteValue === 'function') jobs.push(Promise.resolve(GM.deleteValue(key)).catch(() => {})); } catch (_) {}
+    try { if (typeof GM_deleteValue === 'function') jobs.push(Promise.resolve(GM_deleteValue(key)).catch(() => {})); } catch (_) {}
     try { W.localStorage.removeItem(key); } catch (_) {}
     try { localStorage.removeItem(key); } catch (_) {}
+    return Promise.all(jobs);
   }
   function mirrorToScriptStorage(key, value) {
     try { if (typeof GM !== 'undefined' && typeof GM.setValue === 'function') return Promise.resolve(GM.setValue(key, value)).catch(e => console.warn('[MufyCard] 独立存储写入失败', key, e)); } catch (e) { console.warn('[MufyCard] 独立存储写入失败', key, e); }
@@ -586,19 +622,71 @@
   async function migratePageKeyToScriptStorage(key) {
     try { const raw=W.localStorage.getItem(key); if(raw===null||raw==='') return; let existing=null; if(typeof GM!=='undefined'&&typeof GM.getValue==='function') existing=await GM.getValue(key,null); if((existing===null||existing===undefined)&&typeof GM_getValue==='function') existing=await GM_getValue(key,null); if(existing===null||existing===undefined||existing==='') await mirrorToScriptStorage(key,raw); } catch(e) { console.debug('[MufyCard] 本地数据迁移到独立存储失败',key,e); }
   }
+  // 4.2.6：断点只记录阶段（角色与完成标记已在扫描缓存里），并且所有断点读写排队执行，
+  // 避免「扫描已完成并清除断点」之后，之前还没写完的旧断点又被写回来。
+  let resumeWriteQueue = Promise.resolve();
+  let resumeEpoch = 0;
   function saveResumeState(state) {
-    try { const raw = JSON.stringify({ ...state, updatedAt: Date.now() }); void persistentWrite(SCAN_RESUME_KEY, raw); void persistentWrite(SCAN_RESUME_STABLE_KEY, raw); } catch (e) { console.error('[MufyCard] 保存扫描恢复进度失败', e); }
+    const epoch = resumeEpoch;
+    let raw = '';
+    try { raw = JSON.stringify({ phase: state?.phase, total: state?.total, updatedAt: Date.now() }); } catch (e) { console.error('[MufyCard] 保存扫描恢复进度失败', e); return resumeWriteQueue; }
+    resumeWriteQueue = resumeWriteQueue.catch(() => {}).then(async () => {
+      if (epoch !== resumeEpoch) return;
+      await persistentWrite(SCAN_RESUME_KEY, raw);
+      await persistentWrite(SCAN_RESUME_STABLE_KEY, raw);
+    });
+    return resumeWriteQueue;
   }
   async function loadResumeState() {
     for (const key of [SCAN_RESUME_KEY, SCAN_RESUME_STABLE_KEY]) { try { const state = JSON.parse(await persistentReadAsync(key, 'null') || 'null'); if (state && ['list', 'details'].includes(state.phase)) return state; } catch (_) {} }
     return null;
   }
-  function clearResumeState() { persistentRemove(SCAN_RESUME_KEY); persistentRemove(SCAN_RESUME_STABLE_KEY); }
-  async function saveScanCache() {
+  function clearResumeState() {
+    resumeEpoch += 1;
+    resumeWriteQueue = resumeWriteQueue.catch(() => {}).then(() => Promise.all([persistentRemove(SCAN_RESUME_KEY), persistentRemove(SCAN_RESUME_STABLE_KEY)]));
+    return resumeWriteQueue;
+  }
+  // 4.2.6：扫描过程中的快速保存——只写一份脚本存储 + 共享 IndexedDB，不做整份回读校验。
+  async function quickScriptWrite(key, value) {
+    try { if (typeof GM !== 'undefined' && typeof GM.setValue === 'function') { await GM.setValue(key, value); return true; } } catch (e) { console.debug('[MufyCard] GM.setValue 快速写入失败', key, e); }
+    try { if (typeof GM_setValue === 'function') { await GM_setValue(key, value); return true; } } catch (e) { console.debug('[MufyCard] GM_setValue 快速写入失败', key, e); }
+    try { W.localStorage.setItem(key, value); return true; } catch (_) { return false; }
+  }
+  let scanSaveTimer = 0, scanSaveDirty = false, lastScanSaveAt = 0;
+  // 扫描中最多每 4 秒落盘一次；切到后台/离开页面时立即落盘，安卓被系统回收也不会丢掉大段进度。
+  function saveScanCacheSoon() {
+    scanSaveDirty = true;
+    if (scanSaveTimer) return;
+    const wait = Math.max(0, 4000 - (Date.now() - lastScanSaveAt));
+    scanSaveTimer = setTimeout(() => { scanSaveTimer = 0; if (scanSaveDirty) void saveScanCache({ fast: true }); }, wait);
+  }
+  function flushScanCacheNow() {
+    if (!scanSaveDirty) return;
+    clearTimeout(scanSaveTimer); scanSaveTimer = 0;
+    void saveScanCache({ fast: true });
+  }
+  try {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushScanCacheNow(); });
+    W.addEventListener('pagehide', flushScanCacheNow);
+  } catch (_) {}
+  async function saveScanCache(options = {}) {
+    const fast = Boolean(options && options.fast);
     const epoch = scanCacheEpoch;
+    clearTimeout(scanSaveTimer); scanSaveTimer = 0; scanSaveDirty = false; lastScanSaveAt = Date.now();
     let payload;
     try { payload = JSON.stringify({ schema: 2, savedAt: Date.now(), roles: scannedRoles }); }
     catch (e) { console.error('[MufyCard] 序列化扫描缓存失败', e); return; }
+    if (fast) {
+      scanCacheWriteQueue = scanCacheWriteQueue.catch(() => {}).then(async () => {
+        if (epoch !== scanCacheEpoch) return;
+        const [scriptSaved, sharedSaved] = await Promise.all([
+          quickScriptWrite(SCAN_CACHE_STABLE_KEY, payload),
+          writeSharedScanSnapshot(payload, false).catch(e => { console.debug('[MufyCard] 共享扫描快照快速写入失败', e); return false; })
+        ]);
+        if (!scriptSaved && !sharedSaved) console.error('[MufyCard] 扫描进度没有任何可用的存储通道');
+      });
+      return scanCacheWriteQueue;
+    }
     // 统一进入持久化队列：优先 GM 独立空间，安卓端不再向 localStorage 重复写入大体积扫描快照。
     scanCacheWriteQueue = scanCacheWriteQueue.catch(() => {}).then(async () => {
       // 若用户在等待期间点了清空，丢弃旧快照，防止清空后旧数据又写回来。
@@ -697,6 +785,11 @@
     candidates.sort((a, b) => (Number(b.saved.savedAt) || 0) - (Number(a.saved.savedAt) || 0));
     const chosen = candidates[0];
     scannedRoles = chosen.saved.roles;
+    // 4.2.6：已经是当前稳定键/共享快照时不再每次开页都整份重写（几 MB 的写入会拖慢安卓开页）。
+    if (chosen.key === SCAN_CACHE_STABLE_KEY || chosen.key === SHARED_SCAN_DB_KEY) {
+      console.info(`[MufyCard] 已恢复 ${scannedRoles.length} 个角色（来源：${chosen.key}）`);
+      return true;
+    }
 
     // 将旧版选中的完整快照先写入当前预览六稳定键，并回读验证后才算迁移成功。
     const raw = JSON.stringify({
@@ -789,6 +882,7 @@
   const archiveLoadingIds = new Set();
   const expandedArchiveIds = new Set();
   let toastTimer = null;
+  const authorProfileCache = new Map();
   let scanRunning = false;
   let scanPaused = false;
   let scanCancelRequested = false;
@@ -810,6 +904,260 @@
     else if (scanRunning) { updateStatus('▶ 正在继续扫描…'); const waiters = pauseWaiters.splice(0); waiters.forEach(resolve => resolve()); }
   }
 
+  // ================= 4.2.7：聊天页工具条（回顶 / 回底 / 每张卡的聊天背景） =================
+  const CHAT_BG_KEY = 'mufycard_chat_backgrounds_v1';
+  let chatBackgrounds = {}, chatToolsBar = null, chatBgStyleEl = null, chatScroller = null, chatBgAppliedTo = null, chatBgAppliedRole = '', chatBgAppliedValue = '';
+  function currentChatRoleId() {
+    if (!/^\/chat(?:\/|$)/.test(location.pathname)) return '';
+    try { return new URL(location.href).searchParams.get('roleId') || ''; } catch (_) { return ''; }
+  }
+  // 自动找出聊天消息所在的滚动区域：页面上「足够高、能纵向滚动」的元素里面积最大的那个。
+  function findChatScroller() {
+    if (chatScroller && chatScroller.isConnected && chatScroller.scrollHeight > chatScroller.clientHeight + 10) return chatScroller;
+    let best = null, bestArea = 0;
+    const minH = (W.innerHeight || 600) * 0.3;
+    for (const el of document.body ? document.body.querySelectorAll('*') : []) {
+      if (el === host || el.contains(host)) continue;
+      const h = el.clientHeight; if (h < minH || el.scrollHeight <= h + 10) continue;
+      const oy = getComputedStyle(el).overflowY; if (!/(auto|scroll|overlay)/.test(oy)) continue;
+      const area = h * el.clientWidth; if (area > bestArea) { best = el; bestArea = area; }
+    }
+    if (!best) { const se = document.scrollingElement || document.documentElement; if (se.scrollHeight > se.clientHeight + 10) best = se; }
+    chatScroller = best; return best;
+  }
+  // 背景用：找「设成可滚动」的最大区域，不要求已经滚得动（新开的聊天或消息少时也要能贴上背景）。
+  let chatArea = null;
+  function findChatArea() {
+    const live = findChatScroller();
+    if (live && live !== document.scrollingElement && live !== document.documentElement) return live;
+    if (chatArea && chatArea.isConnected) return chatArea;
+    let best = null, bestArea = 0;
+    const minH = (W.innerHeight || 600) * 0.3;
+    for (const el of document.body ? document.body.querySelectorAll('*') : []) {
+      if (el === host || el.contains(host)) continue;
+      const h = el.clientHeight; if (h < minH) continue;
+      if (!/(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY)) continue;
+      const area = h * el.clientWidth; if (area > bestArea) { best = el; bestArea = area; }
+    }
+    chatArea = best || document.body; return chatArea;
+  }
+  function scrollChatTo(where) {
+    const el = findChatScroller();
+    if (!el) { showToast('没找到可以滚动的聊天区域。', 'err'); return; }
+    const top = where === 'top' ? 0 : el.scrollHeight;
+    try { el.scrollTo({ top, behavior: 'smooth' }); } catch (_) { el.scrollTop = top; }
+    // 部分浏览器（旧 iOS）不支持平滑滚动参数：稍后补一次直接定位。
+    setTimeout(() => { if (where === 'top' ? el.scrollTop > 5 : el.scrollTop + el.clientHeight < el.scrollHeight - 5) el.scrollTop = where === 'top' ? 0 : el.scrollHeight; }, 700);
+    if (where === 'top') showToast('已到顶部；网站会继续加载更早的消息，再点一次可以接着往上。');
+  }
+  async function loadChatBackgrounds() {
+    try { const rec = await readListRecord(CHAT_BG_KEY); if (rec && rec.items && typeof rec.items === 'object' && !Array.isArray(rec.items)) chatBackgrounds = rec.items; }
+    catch (e) { console.warn('[MufyCard] 聊天背景读取失败', e); }
+  }
+  async function saveChatBackgrounds() {
+    try { await writeListRecord(CHAT_BG_KEY, chatBackgrounds); return true; }
+    catch (e) { console.error('[MufyCard] 聊天背景保存失败', e); showToast('背景保存失败：' + (e?.message || e), 'err'); return false; }
+  }
+  function cssUrl(value) { return 'url(' + JSON.stringify(String(value)) + ')'; }
+  function applyChatBackground(force = false) {
+    const roleId = currentChatRoleId();
+    const bg = roleId ? chatBackgrounds[roleId] : null;
+    const value = bg?.value || '';
+    // 没设背景时不去扫描页面元素，避免在手机上每秒做无用功。
+    const el = roleId && value ? findChatArea() : null;
+    if (!force && el === chatBgAppliedTo && roleId === chatBgAppliedRole && value === chatBgAppliedValue && (!el || el.classList.contains('mufycard-chat-bg') === Boolean(value))) return;
+    if (chatBgAppliedTo && chatBgAppliedTo !== el) chatBgAppliedTo.classList.remove('mufycard-chat-bg');
+    chatBgAppliedTo = el; chatBgAppliedRole = roleId; chatBgAppliedValue = value;
+    if (!el || !value) { if (el) el.classList.remove('mufycard-chat-bg'); if (chatBgStyleEl) chatBgStyleEl.textContent = ''; return; }
+    if (!chatBgStyleEl) { chatBgStyleEl = document.createElement('style'); chatBgStyleEl.id = 'mufycard-chat-bg-style'; (document.head || document.documentElement).appendChild(chatBgStyleEl); }
+    // 背景挂在消息滚动区上，默认随区域固定、不随消息滚动（iOS 不支持 background-attachment:fixed，这种写法各浏览器一致）。
+    chatBgStyleEl.textContent = `.mufycard-chat-bg{background-image:${cssUrl(value)}!important;background-size:cover!important;background-position:center center!important;background-repeat:no-repeat!important;}`;
+    el.classList.add('mufycard-chat-bg');
+  }
+  function updateChatTools() {
+    const roleId = currentChatRoleId();
+    if (chatToolsBar) chatToolsBar.style.display = roleId && chatScrollButtonsOn ? 'flex' : 'none';
+    if (roleId || chatBgAppliedTo) applyChatBackground();
+  }
+  const CHAT_SCROLL_BUTTONS_KEY = 'mufycard_chat_scroll_buttons_v1';
+  let chatScrollButtonsOn = false;
+  try { chatScrollButtonsOn = W.localStorage.getItem(CHAT_SCROLL_BUTTONS_KEY) === '1'; } catch (_) {}
+  async function loadChatScrollSetting() {
+    try { const v = await persistentReadAsync(CHAT_SCROLL_BUTTONS_KEY, null); if (v === '1' || v === '0') chatScrollButtonsOn = v === '1'; } catch (_) {}
+  }
+  function setChatScrollButtons(on) {
+    chatScrollButtonsOn = Boolean(on);
+    const v = chatScrollButtonsOn ? '1' : '0';
+    try { W.localStorage.setItem(CHAT_SCROLL_BUTTONS_KEY, v); } catch (_) {}
+    void persistentWrite(CHAT_SCROLL_BUTTONS_KEY, v);
+    updateChatTools();
+  }
+  async function setChatBackground(roleId, kind, value) {
+    chatBackgrounds[roleId] = { kind, value, updatedAt: Date.now() };
+    if (await saveChatBackgrounds()) { applyChatBackground(true); showToast('聊天背景已设置。', 'ok'); return true; }
+    return false;
+  }
+  async function removeChatBackground(roleId) {
+    delete chatBackgrounds[roleId];
+    if (await saveChatBackgrounds()) { applyChatBackground(true); showToast('已移除聊天背景。', 'ok'); return true; }
+    return false;
+  }
+  function chatRoleName(roleId) { const r = scannedRoles.find(x => String(x.id) === String(roleId)); return r?.name || `角色 ${roleId}`; }
+  let chatAssistTarget = '', chatAssistQuery = '';
+  function openChatAssistPage() {
+    chatAssistTarget = currentChatRoleId() || chatAssistTarget;
+    chatAssistQuery = '';
+    const pg = panel.querySelector('#wardrobe-page'); if (pg) pg.innerHTML = '';
+    renderChatAssistPage();
+  }
+  function renderChatAssistPage() {
+    const page = panel.querySelector('#wardrobe-page');
+    ['roles-toolbar', 'archive-toolbar', 'mask-toolbar', 'list-container'].forEach(id => { const el = panel.querySelector('#' + id); if (el) el.style.display = 'none'; });
+    panel.querySelector('#more-page').classList.remove('active'); page.classList.add('active');
+    panel.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.id === 'tab-more'));
+    if (!page.querySelector('#chat-assist-root')) {
+      const box = 'border:1px solid var(--border);border-radius:10px;background:#ffffff06;padding:10px;margin:8px;display:grid;gap:8px';
+      page.innerHTML = `<div id="chat-assist-root" style="display:contents"><div class="wardrobe-head"><button id="ca-back" type="button">← 返回</button><strong>💬 聊天辅助</strong><span></span></div>
+        <div style="flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:12px">
+        <section style="${box}"><label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px"><span>一键回顶 / 回底<small style="display:block;color:var(--dim);font-size:11px;margin-top:2px">打开后，网站聊天页右下角会出现 ⤒ 回顶、⤓ 回底 两个按钮</small></span><input id="ca-scroll" type="checkbox" style="width:22px;height:22px;flex:0 0 auto"></label></section>
+        <section style="${box}"><strong style="font-size:13px">聊天背景</strong>
+          <div id="ca-current"></div>
+          <div id="ca-target"></div>
+          <details id="ca-other" style="font-size:12px"><summary style="cursor:pointer;color:var(--dim);padding:4px 0">给其他角色卡设置背景…</summary>
+            <div style="display:grid;gap:6px;margin-top:6px"><input id="ca-role-search" type="search" autocomplete="off" placeholder="搜索角色卡名字" style="font-size:16px;min-width:0">
+            <div id="ca-role-results" style="display:grid;gap:4px;max-height:200px;overflow:auto"></div></div>
+          </details>
+        </section>
+        <section style="${box}"><strong style="font-size:13px">已设置背景的卡</strong><div id="ca-list" style="display:grid;gap:6px"></div></section></div></div>`;
+      page.querySelector('#ca-back').onclick = showMorePage;
+      const sw = page.querySelector('#ca-scroll'); sw.checked = chatScrollButtonsOn;
+      sw.onchange = () => { setChatScrollButtons(sw.checked); showToast(sw.checked ? '已打开一键回顶/回底。' : '已关闭一键回顶/回底。', 'ok'); };
+      const search = page.querySelector('#ca-role-search');
+      let composing = false;
+      search.addEventListener('compositionstart', () => { composing = true; });
+      search.addEventListener('compositionend', () => { composing = false; chatAssistQuery = search.value; renderChatAssistParts(); });
+      search.addEventListener('input', () => { if (composing) return; chatAssistQuery = search.value; renderChatAssistParts(); });
+      page.querySelector('#chat-assist-root').addEventListener('click', e => { const b = e.target.closest('[data-ca-pick]'); if (!b) return; chatAssistTarget = b.dataset.caPick; chatAssistQuery = ''; search.value = ''; const other = page.querySelector('#ca-other'); if (other && b.closest('#ca-other')) other.open = false; renderChatAssistParts(); });
+      page.querySelector('#ca-list').addEventListener('click', async e => {
+        const pick = e.target.closest('[data-ca-edit]'), del = e.target.closest('[data-ca-remove]');
+        if (pick) { chatAssistTarget = pick.dataset.caEdit; renderChatAssistParts(); page.querySelector('#ca-target')?.scrollIntoView({ block: 'nearest' }); }
+        if (del && confirm(`删除「${chatRoleName(del.dataset.caRemove)}」的聊天背景？`)) { if (await removeChatBackground(del.dataset.caRemove)) renderChatAssistParts(); }
+      });
+    }
+    renderChatAssistParts();
+  }
+  function renderChatAssistParts() {
+    const page = panel.querySelector('#wardrobe-page'); const results = page.querySelector('#ca-role-results'); if (!results) return;
+    const q = chatAssistQuery.trim().toLocaleLowerCase();
+    const current = currentChatRoleId();
+    // 当前角色卡：在聊天页打开时直接选好，不用搜索。
+    const curBox = page.querySelector('#ca-current');
+    curBox.innerHTML = current
+      ? `<button type="button" data-ca-pick="${escapeHtml(current)}" style="width:100%;text-align:left;font-size:13px;padding:9px 10px;${chatAssistTarget === current ? 'border-color:#b7a1f2;background:#51458f;' : ''}overflow-wrap:anywhere">💬 当前角色卡：<b>${escapeHtml(chatRoleName(current))}</b>${chatAssistTarget === current ? '（已选）' : ''}</button>`
+      : `<div style="font-size:12px;color:var(--dim);line-height:1.5">先打开要设置背景的那个角色的聊天页，再来这里，就会自动选好「当前角色卡」。</div>`;
+    const recent = scannedRoles.filter(r => !roleIsDeleted(r) && (r.lastSessionId || roleHasChatHistory(r))).slice(0, 8);
+    const matches = q ? scannedRoles.filter(r => !roleIsDeleted(r) && (String(r.name || '').toLocaleLowerCase().includes(q) || String(r.id) === q)).slice(0, 30) : recent;
+    const pickBtn = (id, label) => `<button type="button" data-ca-pick="${escapeHtml(id)}" style="text-align:left;font-size:12px;padding:6px 8px;overflow-wrap:anywhere">${label}</button>`;
+    results.innerHTML = (!q && recent.length ? '<div style="font-size:11px;color:var(--dim)">最近聊过的：</div>' : '') +
+      matches.map(r => pickBtn(String(r.id), escapeHtml(r.name || `角色 ${r.id}`))).join('') +
+      (q && !matches.length ? `<div style="font-size:12px;color:var(--dim)">没有找到。${scannedRoles.length ? '' : '请先在「角色卡」页扫描一次。'}</div>` : '');
+    const target = page.querySelector('#ca-target');
+    if (!chatAssistTarget) { target.innerHTML = `<div style="font-size:12px;color:var(--dim)">还没有选择角色卡。</div>`; }
+    else {
+      const bg = chatBackgrounds[chatAssistTarget];
+      target.innerHTML = `<div style="font-size:12px;margin:8px 0 6px;overflow-wrap:anywhere">正在设置：<b>${escapeHtml(chatRoleName(chatAssistTarget))}</b></div>
+        <div style="position:relative;height:120px;border:1px solid var(--border);border-radius:8px;background:#ffffff08 center/cover no-repeat;${bg?.value ? `background-image:${escapeHtml(cssUrl(bg.value))};` : ''}display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--dim)">${bg?.value ? `<button type="button" data-ca-clear style="position:absolute;top:6px;right:6px;background:#000000b3;border-color:#ff9aa8;color:#ffd5db">🗑 删除背景</button>` : '这张卡还没有背景'}</div>
+        <div style="display:grid;gap:8px;margin-top:8px"><button type="button" data-ca-file>${bg ? '换一张（从相册选图）' : '从相册选图'}</button>
+        <div style="display:flex;gap:6px"><input data-ca-url type="url" inputmode="url" placeholder="或粘贴图片网址 https://…" value="${bg?.kind === 'url' ? escapeHtml(bg.value) : ''}" style="flex:1;min-width:0;font-size:16px"><button type="button" data-ca-apply>使用</button></div></div>`;
+      const roleId = chatAssistTarget;
+      attachDirectFilePicker(target.querySelector('[data-ca-file]'), async file => {
+        if (!/^image\//i.test(file.type || '') && !/\.(jpe?g|png|gif|webp|heic|heif|bmp)$/i.test(file.name || '')) throw new Error('请选择图片文件');
+        showToast('正在处理图片…');
+        const buffer = await readFileBufferRobust(file);
+        const dataUrl = await compressWardrobeImageBytes(new Uint8Array(buffer), file.type || 'image/jpeg', '', 1600);
+        if (await setChatBackground(roleId, 'image', dataUrl)) renderChatAssistParts();
+      }, 'image/*');
+      target.querySelector('[data-ca-apply]').onclick = async () => {
+        const url = target.querySelector('[data-ca-url]').value.trim();
+        if (!/^https?:\/\/\S+$/i.test(url)) { showToast('请填写以 http:// 或 https:// 开头的图片网址。', 'err'); return; }
+        if (await setChatBackground(roleId, 'url', url)) renderChatAssistParts();
+      };
+      const clearBtn = target.querySelector('[data-ca-clear]');
+      if (clearBtn) clearBtn.onclick = async () => { if (!confirm(`删除「${chatRoleName(roleId)}」的聊天背景？`)) return; if (await removeChatBackground(roleId)) renderChatAssistParts(); };
+    }
+    const ids = Object.keys(chatBackgrounds).sort((a, b) => (chatBackgrounds[b]?.updatedAt || 0) - (chatBackgrounds[a]?.updatedAt || 0));
+    page.querySelector('#ca-list').innerHTML = ids.length ? ids.map(id => `<div style="display:flex;align-items:center;gap:8px"><div style="width:38px;height:38px;flex:0 0 38px;border-radius:6px;background:#ffffff10 center/cover no-repeat;background-image:${escapeHtml(cssUrl(chatBackgrounds[id].value))}"></div><span style="flex:1;min-width:0;font-size:12px;overflow-wrap:anywhere">${escapeHtml(chatRoleName(id))}</span><button type="button" data-ca-edit="${escapeHtml(id)}">修改</button><button type="button" data-ca-remove="${escapeHtml(id)}">🗑 删除</button></div>`).join('') : '<div style="font-size:12px;color:var(--dim)">还没有。</div>';
+  }
+  // ---- 搜索结果跳转后：自动往上翻，找到那句话并高亮 ----
+  async function locateChatJumpTarget() {
+    let t = null;
+    try { t = JSON.parse(W.sessionStorage.getItem('mufycard_chat_jump_target') || 'null'); } catch (_) {}
+    if (!t || !t.keyword) return;
+    if (currentChatRoleId() !== t.roleId || Date.now() - (t.at || 0) > 10 * 60 * 1000) return;
+    try { W.sessionStorage.removeItem('mufycard_chat_jump_target'); } catch (_) {}
+    const bar = document.createElement('div');
+    bar.style.cssText = 'position:fixed;left:50%;top:calc(10px + env(safe-area-inset-top, 0px));transform:translateX(-50%);z-index:2147483646;max-width:92vw;display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;background:#1e1e24e6;color:#f0f0f5;font-size:12px;line-height:1.45;box-shadow:0 4px 16px #0006;border:1px solid #6558a5';
+    const text = document.createElement('span'); const btn = document.createElement('button');
+    btn.type = 'button'; btn.textContent = '取消'; btn.style.cssText = 'flex:0 0 auto;border:1px solid #6558a5;border-radius:7px;background:#3b326c;color:#fff;padding:4px 9px;font-size:11px';
+    bar.append(text, btn); shadow.appendChild(bar);
+    let cancelled = false; btn.onclick = () => { cancelled = true; bar.remove(); };
+    const done = (msg, ms = 8000) => { text.textContent = msg; btn.textContent = '×'; btn.onclick = () => bar.remove(); setTimeout(() => bar.remove(), ms); };
+    const norm = x => String(x || '').replace(/\s+/g, ' ').toLocaleLowerCase();
+    const kw = norm(t.keyword), withBefore = norm(t.before + t.keyword), withAfter = norm(t.keyword + t.after);
+    const find = strict => {
+      const area = findChatArea() || document.body;
+      const walker = document.createTreeWalker(area, NodeFilter.SHOW_TEXT);
+      let node, loose = null;
+      while ((node = walker.nextNode())) {
+        if (!node.nodeValue || !norm(node.nodeValue).includes(kw)) continue;
+        let el = node.parentElement;
+        if (!loose) loose = el;
+        for (let k = 0; k < 6 && el && el !== area; k++) { const txt = norm(el.textContent); if ((t.before && txt.includes(withBefore)) || (t.after && txt.includes(withAfter))) return el; el = el.parentElement; }
+      }
+      return strict ? null : loose;
+    };
+    const highlight = el => {
+      let style = document.getElementById('mufycard-jump-style');
+      if (!style) { style = document.createElement('style'); style.id = 'mufycard-jump-style'; style.textContent = '.mufycard-jump-hit{outline:3px solid #b7a1f2!important;outline-offset:3px!important;border-radius:6px!important;background-color:rgba(183,161,242,.18)!important;transition:outline-color .4s}'; (document.head || document.documentElement).appendChild(style); }
+      try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) { el.scrollIntoView(); }
+      el.classList.add('mufycard-jump-hit'); setTimeout(() => el.classList.remove('mufycard-jump-hit'), 6000);
+    };
+    const archiveNote = t.isArchive ? ' 正在查看存档：刷新或重新进入会回到当前对话；在这里继续发消息可能会写进这个存档。' : '';
+    text.textContent = '正在定位到搜索的句子…';
+    for (let i = 0; i < 25 && !cancelled; i++) { if (findChatScroller()) break; await sleep(400); }
+    let unchanged = 0, round = 0;
+    while (!cancelled && round < 80) {
+      const el = find(true);
+      if (el) { highlight(el); done('✓ 已定位到这句话。' + archiveNote, t.isArchive ? 12000 : 5000); return; }
+      const sc = findChatScroller();
+      if (!sc) break;
+      const before = sc.scrollHeight;
+      sc.scrollTop = 0; round++;
+      text.textContent = `正在定位…已往上加载 ${round} 次（消息多的话会久一点）`;
+      await sleep(1300);
+      if (sc.scrollHeight <= before + 5) { unchanged++; if (unchanged >= 4) break; } else unchanged = 0;
+    }
+    if (cancelled) return;
+    const loose = find(false);
+    if (loose) { highlight(loose); done('已定位到关键词（这句话可能有多处，显示的是找到的第一处）。' + archiveNote, 10000); }
+    else done('没找到这句话：可能在更早的消息里，网站没有再加载。' + archiveNote, 10000);
+  }
+  function initChatTools() {
+    const bar = document.createElement('div');
+    bar.id = 'chat-tools';
+    bar.style.cssText = 'position:fixed;right:8px;bottom:calc(150px + env(safe-area-inset-bottom, 0px));z-index:2147483641;display:none;flex-direction:column;gap:8px;';
+    const mk = (label, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
+      b.style.cssText = 'width:36px;height:36px;border-radius:50%;border:1px solid #ffffff40;background:#1e1e24b3;color:#fff;font-size:16px;line-height:1;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;';
+      b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); fn(); }); return b; };
+    bar.append(mk('⤒', '回到顶部', () => scrollChatTo('top')), mk('⤓', '回到底部', () => scrollChatTo('bottom')));
+    shadow.appendChild(bar); chatToolsBar = bar;
+    void Promise.all([loadChatBackgrounds(), loadChatScrollSetting()]).then(() => updateChatTools());
+    setTimeout(() => { void locateChatJumpTarget(); }, 1200);
+    // 网站是单页应用：切换聊天时地址变化但页面不刷新，定时检查地址与消息区域。
+    let lastHref = location.href;
+    setInterval(() => { if (location.href !== lastHref) { lastHref = location.href; chatScroller = null; chatArea = null; } updateChatTools(); }, 1000);
+    W.addEventListener('popstate', () => { chatScroller = null; chatArea = null; updateChatTools(); });
+  }
   async function initUI() {
     host = document.createElement('div');
     host.style.cssText = 'all: initial; position: fixed; z-index: 2147483640; top: 0; left: 0; width: 0; height: 0;';
@@ -835,7 +1183,7 @@
       </div>
       <div class="tabs"><button class="tab-btn active" id="tab-roles" type="button">角色卡</button><button class="tab-btn" id="tab-archives" type="button">角色存档</button><button class="tab-btn" id="tab-masks" type="button">面具</button><button class="tab-btn tab-more" id="tab-more" type="button">更多</button></div>
       <div class="toolbar" id="roles-toolbar">
-        <div class="scan-controls single" id="scan-controls"><button class="btn-scan" id="btn-scan">开始扫描</button><button class="btn-pause" id="btn-pause" disabled>暂停扫描</button></div><button class="btn-auth" id="btn-update-status" style="border-style:solid;background:#302a48;color:#f2efff;border-color:#6558a5">↻ 重新扫描当前账号</button>
+        <div class="scan-controls single" id="scan-controls"><button class="btn-scan" id="btn-scan">开始扫描</button><button class="btn-pause" id="btn-pause" disabled>暂停扫描</button></div><button class="btn-auth" id="btn-update-status" style="border-style:solid;background:#302a48;color:#f2efff;border-color:#6558a5">↻ 更新当前状态</button><button class="btn-auth" id="btn-retry-pending" type="button" style="display:none;border-style:solid;margin-top:6px">只重扫待确认的 <span id="retry-pending-n">0</span> 张</button>
         <button class="btn-auth" id="btn-auth">🔄 手动提取登录凭证</button>
         <div class="status" id="status-text">准备就绪</div>
         <div class="progress-wrap" aria-label="扫描进度">
@@ -873,9 +1221,9 @@
         </div>
         <div class="chat-bulk" id="chat-bulk" hidden><button id="btn-chat-folder-filter" type="button">全部收藏夹</button><button id="btn-chat-hi" type="button">发送 hi</button><button id="btn-chat-hi-stop" type="button" disabled>停止</button><button id="btn-chat-custom" type="button">自定义</button></div>
       </div>
-      <div class="archive-toolbar" id="archive-toolbar" style="display:none"><input class="search-box" id="archive-search" type="search" placeholder="搜索已扫描角色…" aria-label="搜索存档角色" /><div class="status" id="archive-status">只显示已完成详情扫描的角色；可逐个读取存档</div></div>
+      <div class="archive-toolbar" id="archive-toolbar" style="display:none"><div class="chat-search-row"><input class="search-box" id="chat-search-q" type="search" enterkeyhint="search" autocomplete="off" placeholder="搜索聊天记录关键词…" aria-label="搜索聊天记录" /><button type="button" id="chat-search-go">搜索</button></div><input class="search-box" id="archive-search" type="search" placeholder="搜索已扫描角色…（同时决定聊天搜索的范围）" aria-label="搜索存档角色" /><div class="chat-search-row"><button type="button" id="archive-scan">扫描存档</button><button type="button" id="archive-update">更新存档</button></div><div class="status" id="archive-status">「扫描存档」读取全部聊过的卡；「更新存档」只处理新增的卡</div></div>
       <div id="mask-toolbar" style="display:none;gap:6px;flex-direction:column;padding:6px 8px 2px"><input class="search-box" id="mask-search" type="search" placeholder="搜索备注、名称或描述…" /><button class="mask-add-btn" id="mask-refresh-btn" type="button">↻ 扫描/刷新网站面具</button><div style="display:flex;gap:6px"><button class="mask-add-btn" id="mask-add-btn" type="button" style="flex:1">＋ 新增本地面具</button><button class="mask-add-btn" id="mask-import-btn" type="button" style="flex:1">⇧ 导入本地面具</button></div><div class="mask-source-tabs"><button id="mask-view-cached" type="button">已缓存面具</button><button id="mask-view-local" class="active" type="button">本地面具</button></div><div class="status" id="mask-status">本地面具与网站缓存分开显示</div></div>
-      <div id="more-page"><button class="more-entry" data-wardrobe="user">🎀 User 衣柜<small>管理用户自己的穿搭预设</small></button><button class="more-entry" data-wardrobe="char">👔 Char 衣柜<small>管理角色使用的穿搭预设</small></button><button class="more-entry" id="open-music-page">♫ 音乐播放器<small>唱片封面、播放列表与循环模式</small></button><button class="more-entry" id="open-command-page">💲指令库<small>保存、搜索并快速复制聊天指令</small></button><button class="more-entry" id="open-sticker-page">👀 小u表情包<small>分类管理、批量导入与一键复制</small></button><button class="more-entry" id="open-avatar-page">💤小u新头像<small>导入头像、分类整理与拖动排布</small></button><button class="more-entry" id="open-notes-page">📝 善用备忘录<small>自由记录、搜索与置顶</small></button><button class="more-entry" id="open-persona-page">🎭 随机人物生成器<small>以角色关系、身份与性格为主的人设灵感</small></button></div>
+      <div id="more-page"><button class="more-entry" data-wardrobe="user">🎀 User 衣柜<small>管理用户自己的穿搭预设</small></button><button class="more-entry" data-wardrobe="char">👔 Char 衣柜<small>管理角色使用的穿搭预设</small></button><button class="more-entry" id="open-music-page">♫ 音乐播放器<small>唱片封面、播放列表与循环模式</small></button><button class="more-entry" id="open-command-page">💲指令库<small>保存、搜索并快速复制聊天指令</small></button><button class="more-entry" id="open-chat-assist-page">💬 聊天辅助<small>一键回顶/回底开关、每张卡的聊天背景</small></button><button class="more-entry" id="open-folder-page">📁 收藏夹<small>搜索收藏夹名字和里面的角色卡、删除收藏夹</small></button><button class="more-entry" id="open-sticker-page">👀 小u表情包<small>分类管理、批量导入与一键复制</small></button><button class="more-entry" id="open-avatar-page">💤小u新头像<small>导入头像、分类整理与拖动排布</small></button><button class="more-entry" id="open-notes-page">📝 善用备忘录<small>自由记录、搜索与置顶</small></button><button class="more-entry" id="open-persona-page">🎭 随机人物生成器<small>以角色关系、身份与性格为主的人设灵感</small></button><button class="more-entry" id="open-link-import">🔗 导入链接<small>粘贴分享链接（可带文字），自动识别有效/无效，勾选后一键收藏</small></button><button class="more-entry" id="open-diag-page">🩺 诊断<small>选择出问题的模块，生成诊断报告，可复制或发到邮箱</small></button></div>
       <div id="wardrobe-page"></div>
       <div class="toast" id="mufy-toast" role="status" aria-live="polite"></div>
       <div class="list-container" id="list-container">
@@ -908,7 +1256,7 @@
     bindResizeEvent();
     
     panel.querySelector('#btn-close').onclick = () => { panel.hidden = true; saveFloatingState(); };
-    document.addEventListener('pointerdown', e => { if(panel.hidden) return; const path=e.composedPath?e.composedPath():[]; if(path.includes(panel)||path.includes(dragHandle)) return; panel.hidden=true; saveFloatingState(); }, true);
+    document.addEventListener('pointerdown', e => { if(panel.hidden) return; const path=e.composedPath?e.composedPath():[]; if(path.includes(panel)||path.includes(dragHandle)) return; if(path.includes(shadow)) return; /* 4.3.5：点诊断等弹窗不算点外面 */ panel.hidden=true; saveFloatingState(); }, true);
     panel.querySelector('#btn-export').onclick = showExportChooser;
     panel.querySelector('#btn-backup').onclick = showBackupChoices;
     panel.querySelector('#tab-roles').onclick = () => switchTab('roles');
@@ -919,12 +1267,18 @@
     panel.querySelector('#open-music-page').onclick = e => { e.preventDefault(); e.stopPropagation(); openMusicPage(); };
     panel.querySelector('#open-command-page').onclick = openCommandPage;
     panel.querySelector('#open-sticker-page').onclick = openStickerPage;
+    panel.querySelector('#open-folder-page').onclick = openFolderPage;
+    panel.querySelector('#open-chat-assist-page').onclick = openChatAssistPage;
     panel.querySelector('#open-avatar-page').onclick = openAvatarPage;
     panel.querySelector('#open-notes-page').onclick = openNotesPage;
     panel.querySelector('#open-persona-page').onclick = openPersonaPage;
+    panel.querySelector('#open-diag-page').onclick = openDiagnosisDialog;
+    panel.querySelector('#open-link-import').onclick = openLinkImportDialog;
     panel.querySelector('#btn-scan').onclick = () => { if (scanRunning && scanPaused) setScanPaused(false); else if (!scanRunning) runScan(); };
     panel.querySelector('#btn-pause').onclick = () => { if (scanRunning && !scanPaused) setScanPaused(true); };
-    panel.querySelector('#btn-update-status').onclick = () => { if (!scanRunning) runScan(true); };
+    panel.querySelector('#btn-update-status').onclick = () => { if (!scanRunning) runUpdateStatus(); };
+    // 4.3.3：只重新读取「待确认」卡的详情，不重读列表，最快。
+    panel.querySelector('#btn-retry-pending').onclick = () => { if (!scanRunning) runScan('pending'); };
     panel.querySelector('#mask-add-btn').onclick = () => renderMaskForm();
     panel.querySelector('#mask-import-btn').onclick = importLocalMasksFromFile;
     panel.querySelector('#mask-view-local').onclick = () => setMaskView('local');
@@ -958,6 +1312,11 @@
       });
     });
     panel.querySelector('#archive-search').addEventListener('input', () => { if (activeTab === 'archives') renderArchivePage(); });
+    panel.querySelector('#chat-search-go').addEventListener('click', () => { if (chatSearchState.running) chatSearchState.cancel = true; else void runChatSearch(); });
+    panel.querySelector('#chat-search-q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (!chatSearchState.running) void runChatSearch(); } });
+    panel.querySelector('#archive-scan').addEventListener('click', () => { if (roundsJob.running) roundsJob.cancel = true; else void runArchiveScan('full'); });
+    panel.querySelector('#archive-update').addEventListener('click', () => { if (roundsJob.running) roundsJob.cancel = true; else void runArchiveScan('update'); });
+
     panel.querySelector('#btn-auth').onclick = () => {
         if (scanStoredAuth()) {
             updateStatus('✅ 成功提取到凭证，请点击扫描', 'ok');
@@ -1047,11 +1406,13 @@
   function showExportChooser() {
     const old = panel.querySelector('#export-chooser'); if (old) old.remove();
     const overlay = document.createElement('div'); overlay.id='export-chooser'; overlay.className='wardrobe-detail-backdrop';
-    overlay.innerHTML = `<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center"><strong>选择导出内容</strong><button type="button" data-close>×</button></div><div style="display:grid;gap:8px;margin-top:14px"><button type="button" data-kind="roles">导出角色卡信息（Excel）</button><button type="button" data-kind="masks">导出面具信息（JSON）</button><button type="button" data-kind="wardrobe">导出衣柜（JSON）</button></div></section>`;
+    overlay.innerHTML = `<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center"><strong>选择导出内容</strong><button type="button" data-close>×</button></div><div style="display:grid;gap:8px;margin-top:14px"><button type="button" data-kind="roles">导出角色卡信息（Excel）</button><button type="button" data-kind="masks">导出面具信息（JSON）</button><button type="button" data-kind="wardrobe-user">导出 User 衣柜（Word，可编辑后再导入）</button><button type="button" data-kind="wardrobe-char">导出 Char 衣柜（Word，可编辑后再导入）</button><button type="button" data-kind="wardrobe">导出衣柜完整备份（JSON）</button></div></section>`;
     panel.appendChild(overlay); overlay.querySelector('[data-close]').onclick=()=>overlay.remove(); overlay.addEventListener('click',e=>{if(e.target===overlay)overlay.remove();});
     overlay.querySelector('[data-kind="roles"]').onclick=()=>{overlay.remove();exportRolesToExcel();};
     overlay.querySelector('[data-kind="masks"]').onclick=()=>{overlay.remove();exportMaskInfo();};
     overlay.querySelector('[data-kind="wardrobe"]').onclick=()=>{overlay.remove();exportWardrobeBackup();};
+    overlay.querySelector('[data-kind="wardrobe-user"]').onclick=()=>{overlay.remove();exportWardrobeDocx('user');};
+    overlay.querySelector('[data-kind="wardrobe-char"]').onclick=()=>{overlay.remove();exportWardrobeDocx('char');};
   }
   function downloadJson(filename, data) { return backupDownload(filename, data); }
   function exportMaskInfo() {
@@ -1063,7 +1424,7 @@
   }
   function exportWardrobeBackup() {
     downloadJson(`MufyCard衣柜备份_${new Date().toISOString().slice(0,10)}.json`, {schema:2,exportedAt:new Date().toISOString(),data:wardrobeData});
-    showToast('已导出 User 与 Char 衣柜备份。','ok');
+    showToast('已导出衣柜备份，可在「备份→导入」或衣柜页「导入衣柜」恢复。','ok');
   }
   function exportRolesToExcel() {
     if (!scannedRoles.length) { showToast('当前没有可导出的扫描结果。', 'err'); return; }
@@ -1230,9 +1591,9 @@
   }
 
   // 仅在用户主动启动的扫描真正完成时提示；不保存待提示状态，不在页面启动/刷新时重播。
-  function notifyScanComplete(count) {
+  function notifyScanComplete(count, note = '') {
     const safeCount = Math.max(0, Number(count) || 0);
-    window.alert(`MufyCard 找卡助手扫描完成！共扫描 ${safeCount} 个角色。`);
+    window.alert(`MufyCard 找卡助手扫描完成！共扫描 ${safeCount} 个角色。${note ? `\n其中 ${note}；再点「开始扫描」只补扫这些角色。` : ''}`);
   }
 
 
@@ -1266,9 +1627,63 @@
     showToast('已清空扫描结果；角色存档和面具未受影响。');
   }
 
+  function pageIsUnreachable() {
+    try { return document.visibilityState === 'hidden' || W.navigator.onLine === false; } catch (_) { return false; }
+  }
+  async function waitUntilPageReachable() {
+    let told = false;
+    while (pageIsUnreachable() && !scanCancelRequested) {
+      if (!told) { told = true; updateStatus('页面在后台或网络断开，回到页面后自动继续扫描…'); }
+      await sleep(1000);
+    }
+  }
+  // 4.2.6：详情错误分类。先判断登录问题，避免把「token expired」这类凭证过期误判成角色已删除。
+  const DETAIL_AUTH_RE = /HTTP 401|HTTP 403|code=401|code=403|登录凭证|未登录|请先登录|unauthori[sz]ed|forbidden|(?:token|jwt|session).{0,12}(?:expired|invalid)/i;
+  const DETAIL_TERMINAL_RE = /HTTP 404|HTTP 410|code=404|code=410|not found|角色详情不存在|角色不存在|链接已失效|链接失效|已删除|已下架|deleted|expired/i;
+  const DETAIL_RATE_RE = /HTTP 429|code=429|too many|rate.?limit|频繁|过快|稍后再试|限流|HTTP 503|code=503/i;
+  function classifyDetailError(message) {
+    const msg = String(message || '');
+    if (DETAIL_AUTH_RE.test(msg)) return 'auth';
+    if (DETAIL_TERMINAL_RE.test(msg)) return 'deleted';
+    if (DETAIL_RATE_RE.test(msg)) return 'ratelimit';
+    return 'transient';
+  }
+  // 扫描前保留上次已知的链接状态、标签、面具、作者，重新扫描时不会把已确认的卡打回「待确认」。
+  function carryOverRoleState(fresh, prior) {
+    if (!fresh || !prior) return fresh;
+    if (prior.linkStatus === 'active' || prior.linkStatus === 'deleted') fresh.linkStatus = prior.linkStatus;
+    if (prior.shareCode && !fresh.shareCode) fresh.shareCode = prior.shareCode;
+    if (Array.isArray(prior.tags) && prior.tags.length && !(Array.isArray(fresh.tags) && fresh.tags.length)) fresh.tags = prior.tags;
+    if (prior.maskId != null && fresh.maskId == null) { fresh.maskId = prior.maskId; fresh.maskName = prior.maskName; }
+    if ((!fresh.authorName || fresh.authorName === '未知作者') && prior.authorName && prior.authorName !== '未知作者') fresh.authorName = prior.authorName;
+    if (!fresh.authorId && prior.authorId) fresh.authorId = prior.authorId;
+    if (!fresh.authorUrl && prior.authorUrl) fresh.authorUrl = prior.authorUrl;
+    if (prior.lastCheckedAt) fresh.lastCheckedAt = prior.lastCheckedAt;
+    return fresh;
+  }
+  // 「更新当前状态」：先看是否换了账号。换了 → 刷新页面后为新账号完整扫描；没换 → 只扫新增的卡 + 补扫待确认的卡。
+  const AUTO_FULL_SCAN_KEY = 'mufycard_autoscan_after_account_switch';
+  function runUpdateStatus() {
+    if (scanRunning) return;
+    // 重新从网站存储读取「现在登录的是谁」，不能只用内存里旧的凭证。
+    const previousToken = authToken;
+    authToken = '';
+    scanStoredAuth();
+    if (!authToken) authToken = previousToken;
+    const nowId = currentAccountCacheId();
+    if (ACCOUNT_CACHE_ID !== 'anonymous' && nowId !== 'anonymous' && nowId !== ACCOUNT_CACHE_ID) {
+      if (!confirm('检测到已经换了账号。需要刷新页面，然后为新账号完整扫描一次。现在刷新吗？')) return;
+      try { W.sessionStorage.setItem(AUTO_FULL_SCAN_KEY, '1'); } catch (_) {}
+      location.reload();
+      return;
+    }
+    if (!scannedRoles.length) { runScan(false); return; }
+    runScan('update');
+  }
+  // mode：false = 完整扫描（开始扫描）；'update' = 只扫新增 + 待确认；true = 换账号后的全新扫描。
   async function runScan(updateOnly = false) {
-    // “重新扫描当前账号”不再做增量合并：先丢弃旧账号的角色列表与扫描进度，再完整读取当前登录账号。
-    const forceFreshScan = Boolean(updateOnly);
+    const scanModeKind = updateOnly === 'update' ? 'update' : updateOnly === 'pending' ? 'pending' : (updateOnly ? 'fresh' : 'full');
+    const forceFreshScan = scanModeKind === 'fresh';
     updateOnly = false;
     scanMode = 'full';
     scanCancelRequested = false;
@@ -1279,43 +1694,40 @@
       updateStatus('❌ 抓不到登录状态，请点击“手动提取”或先打开一个角色聊天页', 'err');
       return;
     }
+    const priorRoleById = new Map(scannedRoles.map(role => [String(role.id), role]));
     if (forceFreshScan) {
+      // 4.2.6：旧列表先只从界面移除；已保存的缓存要等新列表完整读到后才覆盖。
+      // 以前一开始就删除缓存，若重新扫描在读列表阶段被打断，刷新后整个列表都会消失。
       scanCacheEpoch += 1;
       try { await scanCacheWriteQueue; } catch (_) {}
       scannedRoles = [];
       selectedRoleIds.clear();
       activeRoleFilter = 'all';
-      persistentRemove(SCAN_CACHE_KEY);
-      persistentRemove(SCAN_CACHE_STABLE_KEY);
-      try { await writeSharedScanTombstone(); } catch (e) { console.error('[MufyCard] 跨版本重新扫描标记写入失败', e); }
-      clearResumeState();
+      await clearResumeState();
       renderFilteredRoles();
       updateReport();
       populateAuthorSelect();
       setPhase('阶段 1/2 · 重新扫描当前账号', 0);
       updateStatus('已移除上次扫描列表，正在从头扫描当前登录账号…');
     }
-    const previousScannedIds = new Set();
     const savedResume = forceFreshScan ? null : await loadResumeState();
     scanRunning = true;
     // 每次启动角色卡扫描时，同时读取趋势榜第一页；不翻页、不影响原扫描流程。
-    void scanTrendFirstPage(true);
+    if (scanModeKind !== 'pending') void scanTrendFirstPage(true);
     scanPaused = false;
     pauseWaiters = [];
     btn.disabled = true;
-    btn.textContent = updateOnly ? '正在更新…' : '正在扫描…';
+    btn.textContent = '正在扫描…';
     panel.querySelector('#btn-update-status').disabled = true;
+    { const rp = panel.querySelector('#btn-retry-pending'); if (rp) rp.disabled = true; }
     const pauseBtn = panel.querySelector('#btn-pause');
     const controls = panel.querySelector('#scan-controls');
     controls.classList.add('running'); controls.classList.remove('single');
     pauseBtn.disabled = false;
     pauseBtn.textContent = '暂停扫描';
-    const hasRecoverableState = Boolean(savedResume || scannedRoles.length);
-    if (!hasRecoverableState) updateProgress(0);
-    // 不再请求通知权限，也不弹权限确认框；点击扫描后直接开始。
-    // 页面切到后台时会尽力继续运行，但浏览器/系统仍可能暂停网页脚本。
+    if (!savedResume && !scannedRoles.length) updateProgress(0);
     listContainer.innerHTML = '';
-    if (!savedResume || savedResume.phase !== 'details') saveResumeState({ phase: 'list' });
+    if (!savedResume || savedResume.phase !== 'details') await saveResumeState({ phase: 'list' });
 
     // 从角色详情中兼容提取标签字段；不同接口版本可能使用不同命名。
     function extractRoleTags(source) { return extractTagsFromAny(source); }
@@ -1458,7 +1870,7 @@
         if (seenPageSignatures.has(signature)) break;
         seenPageSignatures.add(signature);
         if (rows.length < pageSize || !hasMorePages(data, rows, page, pageSize)) break;
-        await sleep(200);
+        await sleep(60);
       }
       return [...found.values()];
     }
@@ -1466,30 +1878,22 @@
     let pageProgressTicks = 0;
     try {
       let roles = [];
-      let startDetailIndex = 0;
-      if (savedResume?.phase === 'details' && Array.isArray(savedResume.roles) && savedResume.roles.length) {
-        roles = savedResume.roles;
+      if (scanModeKind === 'pending') {
+        // 把仍是「待确认」的卡标记为需要重读详情；其他卡保持原结果。
+        for (const r of scannedRoles) if (!roleIsDeleted(r) && (!r.linkStatus || r.linkStatus === 'unknown')) { r._detailScanned = false; r.detailError = r.detailError || ''; }
+      }
+      // 上次结束时仍有未确认的角色：「开始扫描」只补扫这些角色；想完整刷新列表请用「重新扫描当前账号」。
+      const hasUnresolved = !forceFreshScan && scannedRoles.length > 0 && scannedRoles.some(role => !role?._detailScanned && (!role.linkStatus || role.linkStatus === 'unknown' || role.detailError));
+      const resumable = scanModeKind === 'pending' || scanModeKind !== 'update' && (hasUnresolved || savedResume?.phase === 'details');
+      if (resumable && (scannedRoles.length || (Array.isArray(savedResume.roles) && savedResume.roles.length))) {
+        // 4.2.6：断点只记阶段，角色和完成标记都以扫描缓存为准（兼容旧版把 roles 存在断点里的格式）。
+        roles = scannedRoles.length ? scannedRoles : savedResume.roles;
         scannedRoles = roles;
-        // 以每个角色持久化的完成标记为准，避免 nextIndex 与缓存写入时机不同步造成跳过或回退。
-        const firstPending = roles.findIndex(role => !role?._detailScanned);
-        // 角色完成标记随扫描结果一起写入缓存，比进度游标更能反映请求中断时的真实状态。
-        startDetailIndex = firstPending >= 0 ? firstPending : roles.length;
-        updateStatus(startDetailIndex < roles.length
-          ? `已恢复未完成扫描：继续解析第 ${startDetailIndex + 1}/${roles.length} 个角色…`
+        const done = roles.filter(role => role?._detailScanned).length;
+        updateStatus(done < roles.length
+          ? `已恢复未完成扫描：还有 ${roles.length - done}/${roles.length} 个角色待读取详情…`
           : `已恢复扫描记录：${roles.length} 个角色的详情均已完成，正在收尾…`);
-        setPhase('阶段 2/2 · 恢复详情扫描', roles.length ? roles.filter(role => role?._detailScanned).length / roles.length * 100 : 100);
-        renderActiveTab(); updateReport();
-      } else if (!updateOnly && savedResume?.phase === 'list' && scannedRoles.length) {
-        // 页面刷新/跳转时可能留下 phase=list 标记，但角色列表已经缓存在本版本。
-        // 直接从缓存角色中找第一个未完成详情的角色，不要重新抓列表或把进度清零。
-        roles = scannedRoles;
-        const firstPending = roles.findIndex(role => !role?._detailScanned);
-        startDetailIndex = firstPending < 0 ? roles.length : firstPending;
-        saveResumeState({ phase: 'details', roles, nextIndex: startDetailIndex });
-        updateStatus(startDetailIndex < roles.length
-          ? `已从本版本缓存恢复：继续解析第 ${startDetailIndex + 1}/${roles.length} 个角色…`
-          : `本版本缓存中的 ${roles.length} 个角色详情均已完成，正在恢复扫描状态…`);
-        setPhase('阶段 2/2 · 从缓存恢复详情扫描', roles.length ? roles.filter(role => role?._detailScanned).length / roles.length * 100 : 100);
+        setPhase('阶段 2/2 · 恢复详情扫描', roles.length ? done / roles.length * 100 : 100);
         renderActiveTab(); updateReport();
       } else {
         updateStatus('正在分页读取会话与收藏列表…');
@@ -1498,6 +1902,7 @@
           fetchAllPages('false', '会话'),
           fetchAllPages('true', '收藏')
         ]);
+        if (scanCancelRequested) return;
         const roleMap = new Map();
         for (const role of [...chatList, ...favList]) {
           const old = roleMap.get(role.id);
@@ -1508,46 +1913,54 @@
             if (role.lastSessionId) old.lastSessionId = role.lastSessionId;
           }
         }
-        const fetchedRoles = [...roleMap.values()];
-        // 收藏列表有时不返回 lastSessionId；保留同一角色已有缓存中的聊天记录，避免被误判为“收藏未聊”。
-        const priorById = new Map(scannedRoles.map(role => [String(role.id), role]));
+        let fetchedRoles = [...roleMap.values()];
+        if (scanModeKind === 'update') {
+          // 更新模式：已有的卡沿用原有结果（链接状态、标签、面具），只刷新收藏/聊天信息；新出现的卡才需要读详情。
+          let added = 0;
+          const merged = fetchedRoles.map(fresh => {
+            const prior = priorRoleById.get(String(fresh.id));
+            if (!prior) { added++; fresh._detailScanned = false; fresh.detailError = ''; fresh.linkStatus = fresh.linkStatus || 'unknown'; return fresh; }
+            prior.isFav = Boolean(fresh.isFav);
+            if (fresh.hasChatHistory) prior.hasChatHistory = true;
+            if (fresh.lastSessionId) prior.lastSessionId = fresh.lastSessionId;
+            if (fresh.name) prior.name = fresh.name;
+            return prior;
+          });
+          const seen = new Set(merged.map(r => String(r.id)));
+          for (const prior of priorRoleById.values()) if (!seen.has(String(prior.id))) merged.push(prior);
+          roles = merged; scannedRoles = roles;
+          saveScanCache(); updateReport(); renderActiveTab();
+          const todo = roles.filter(r => !r._detailScanned).length;
+          setPhase('阶段 1/2 · 列表更新完成', 100);
+          updateStatus(`列表已更新：新增 ${added} 张卡；需要读取详情 ${todo} 张（新增 + 待确认）。`);
+          fetchedRoles = null;
+        }
+        if (fetchedRoles) {
         for (const fresh of fetchedRoles) {
-          const prior = priorById.get(String(fresh.id));
+          const prior = priorRoleById.get(String(fresh.id));
           const cachedArchives = archiveCache.get(String(fresh.id));
+          // 收藏列表有时不返回 lastSessionId；保留已有聊天记录，避免误判为「收藏未聊」。
           if ((Array.isArray(cachedArchives) && cachedArchives.length > 0) || (prior && roleHasChatHistory(prior))) fresh.hasChatHistory = true;
           if (prior && !fresh.lastSessionId && prior.lastSessionId) fresh.lastSessionId = prior.lastSessionId;
+          carryOverRoleState(fresh, prior);
+          fresh._detailScanned = false;
+          fresh.detailError = '';
         }
-        if (!updateOnly) {
-          updateStatus('正在核对收藏夹中缺失的角色（用于补充已删除卡）…');
-          const deletedFolderRoles = await discoverDeletedCardsFromFolders(fetchedRoles);
-          for (const deletedRole of deletedFolderRoles) {
-            if (!roleMap.has(String(deletedRole.id))) { roleMap.set(String(deletedRole.id), deletedRole); fetchedRoles.push(deletedRole); }
-          }
+        updateStatus('正在核对收藏夹中缺失的角色（用于补充已删除卡）…');
+        const deletedFolderRoles = await discoverDeletedCardsFromFolders(fetchedRoles, priorRoleById);
+        for (const deletedRole of deletedFolderRoles) {
+          if (!roleMap.has(String(deletedRole.id))) { roleMap.set(String(deletedRole.id), deletedRole); fetchedRoles.push(deletedRole); }
         }
-        if (updateOnly && scannedRoles.length) {
-          const oldById = new Map(scannedRoles.map(r => [String(r.id), r]));
-          let added = 0;
-          for (const fresh of fetchedRoles) {
-            const old = oldById.get(String(fresh.id));
-            if (old) { old.isFav = Boolean(old.isFav || fresh.isFav); old.url = fresh.url || old.url; if ((!old.authorName || old.authorName === '未知作者') && fresh.authorName) old.authorName = fresh.authorName; }
-            else { oldById.set(String(fresh.id), fresh); added++; }
-          }
-          roles = [...oldById.values()];
-          scannedRoles = roles;
-          updateStatus(`更新列表完成：新增 ${added} 个角色，已存在角色跳过详情扫描。`);
-        } else { roles = fetchedRoles; scannedRoles = roles; }
+        roles = fetchedRoles; scannedRoles = roles;
         saveScanCache();
         updateReport();
         renderActiveTab();
         if (!roles.length) throw new Error('列表为空：接口没有返回角色，或当前登录状态无权访问。');
         setPhase('阶段 1/2 · 角色页面扫描完成', 100);
         updateStatus(`页面扫描完成，找到 ${roles.length} 个角色；准备逐个读取详情…`);
-        await sleep(300);
+        }
       }
-      const rolesToDetail = updateOnly ? roles.filter(r => !previousScannedIds.has(String(r.id))) : roles;
-      // 用标记区分已完成详情的缓存角色；新发现角色才进入详情扫描。
-      const detailRoles = (updateOnly ? rolesToDetail : roles.slice(startDetailIndex)).filter(role => !role?._detailScanned);
-      saveResumeState({ phase: 'details', roles, nextIndex: startDetailIndex });
+      await saveResumeState({ phase: 'details', total: roles.length });
       setPhase('阶段 2/2 · 逐个解析角色详情', roles.length ? roles.filter(role => role?._detailScanned).length / roles.length * 100 : 100);
       updateStatus(`已获取 ${roles.length} 个角色，准备读取面具库…`);
       const maskMap = new Map();
@@ -1576,101 +1989,189 @@
         saveRemoteMasks();
         if (activeTab === 'masks') renderMaskPage();
       } catch (e) {
-        console.warn('[MufyCard 4.2.3] 面具名称读取失败，继续扫描角色。', e);
+        console.warn('[MufyCard 4.2.6] 面具名称读取失败，继续扫描角色。', e);
       }
 
-      for (let i = 0; i < detailRoles.length; i++) {
-        if (scanCancelRequested) break;
-        await waitIfPaused();
-        const role = detailRoles[i];
-        saveResumeState({ phase: 'details', roles, nextIndex: i, total: roles.length, completed: roles.filter(item => item?._detailScanned).length });
-        try {
+      // ---------- 4.2.6 详情阶段：失败分类 + 限流冷却 + 多轮补扫，结束时不留「无原因的待确认」 ----------
+      let cooldownUntil = 0, rateHits = 0, rateStreak = 0, authFailures = 0, successStreak = 0, lastRateAt = 0, roundsDirty = 0;
+      // 4.2.6：自适应限速器。同时最多 4 个详情请求（起步 3 个）；被限流时降到 1 个、短暂冷却，
+      // 并拉大请求间隔，之后每次成功逐步缩小间隔、回升并发，避免冷却结束后一窝蜂再次触发限流。
+      const MAX_DETAIL_WORKERS = 4;
+      let detailLimit = 3, activeRequests = 0, minGap = 0, lastStartAt = 0;
+      const setCooldown = () => {
+        rateHits++; rateStreak++; successStreak = 0; detailLimit = Math.max(1, detailLimit - 1); lastRateAt = Date.now();
+        minGap = Math.min(2500, Math.max(250, minGap * 1.5));
+        const wait = Math.min(15000, 700 * Math.pow(2, Math.min(4, rateStreak - 1)));
+        cooldownUntil = Math.max(cooldownUntil, Date.now() + wait);
+      };
+      const acquireSlot = async () => {
+        for (;;) {
+          if (scanCancelRequested) return false;
           await waitIfPaused();
-          let detailData;
-          let detailError;
-          for (let attempt = 0; attempt < 3; attempt++) {
-            try {
-              detailData = await apiRequest(`/api/characters/get?id=${encodeURIComponent(role.id)}`);
-              detailError = null;
-              break;
-            } catch (err) {
-              detailError = err;
-              const em = String(err?.message || err);
-              const terminal = /HTTP 404|HTTP 410|code=404|code=410|not found|角色详情不存在|角色不存在|链接已失效|链接失效|已删除|已下架|deleted|expired/i.test(em);
-              if (terminal || attempt === 2) throw err;
-              await sleep(350 * (attempt + 1));
-            }
-          }
-          if (detailError) throw detailError;
-          await waitIfPaused();
-          const d = detailData?.data?.data || detailData?.data || detailData?.character || detailData;
-          const foundTags = extractRoleTags(d);
-          if (foundTags.length) role.tags = foundTags;
-          const detailLooksLikeCharacter = Boolean(d && typeof d === 'object' && !Array.isArray(d) &&
-            (d.id || d.characterId || d.name || d.characterName || d.authorId || d.authorName));
-          const statusText = String(d?.status ?? d?.linkStatus ?? d?.state ?? '').toLowerCase();
-          const detailExplicitlyDeleted = d?.isDeleted === true || d?.deleted === true || d?.isAvailable === false || d?.available === false ||
-            /^(deleted|removed|expired|offline|unavailable|disabled|下架|已下架|已删除|失效)$/.test(statusText);
-          if (!detailLooksLikeCharacter || detailExplicitlyDeleted) {
-            role.linkStatus = 'deleted';
-          } else {
-            role.linkStatus = 'active';
-          }
-          const authorInfo = extractAuthorInfo(d);
-          if (authorInfo.name && authorInfo.name !== role.name) role.authorName = authorInfo.name;
-          if (authorInfo.id) role.authorId = authorInfo.id;
-          // 作者只有 ID 时，调用站点用户资料接口补全作者名称。
-          if ((!role.authorName || role.authorName === '未知作者' || role.authorName === role.name) && role.authorId) {
-            try {
-              const profileData = await apiRequest(`/api/users/profiles?userId=${encodeURIComponent(role.authorId)}`);
-              const profile = profileData?.data?.data || profileData?.data || profileData?.profile || profileData;
-              const profileName = [profile?.username, profile?.nickname, profile?.nickName, profile?.name, profile?.displayName]
-                .find(v => typeof v === 'string' && v.trim());
-              if (profileName && profileName.trim() !== role.name) role.authorName = profileName.trim();
-              // ChatMufy 用户资料接口不保证返回 profileUrl；作者主页实际路由为 /profile/role?id=<UUID>。
-              const profileUserId = String(profile?.userId || profile?.user_id || role.authorId || '').trim();
-              if (profileUserId) role.authorUrl = new URL(`/profile/role?id=${encodeURIComponent(profileUserId)}`, location.origin).href;
-            } catch (profileError) {
-              console.debug('[MufyCard 4.2.3] 作者资料读取失败：', role.authorId, profileError);
-            }
-          }
-          if (role.authorName === role.name) role.authorName = '未知作者';
-          const maskId = d?.defaultMaskId ?? d?.maskId ?? d?.default_mask_id;
-          if (maskId != null) {
-            role.maskId = String(maskId);
-            role.maskName = maskMap.get(role.maskId) || d?.defaultMaskName || d?.maskName || d?.mask?.name || `面具ID:${role.maskId}`;
-          }
-        } catch (e) {
-          // 404/410 明确表示链接不存在；500 只有错误正文明确表示角色不存在/已删除/链接失效时才归为失效。
-          const msg = String(e?.message || e);
-          const explicitMissing = /HTTP 404|HTTP 410|code=404|code=410|not found|角色详情不存在|角色不存在|链接已失效|链接失效|已删除|已下架|deleted|expired/i.test(msg);
-          role.linkStatus = explicitMissing ? 'deleted' : 'unknown';
-          role.detailError = role.linkStatus === 'unknown' ? msg.slice(0, 220) : '';
+          await waitUntilPageReachable();
+          await waitForCooldown();
+          const now = Date.now();
+          if (activeRequests < detailLimit && now - lastStartAt >= minGap) { activeRequests++; lastStartAt = now; return true; }
+          await sleep(Math.max(40, Math.min(400, minGap - (now - lastStartAt))));
         }
-        role._detailScanned = true;
-        saveScanCache();
-        saveResumeState({ phase: 'details', roles, nextIndex: i + 1, total: roles.length, completed: roles.filter(item => item?._detailScanned).length });
-        renderActiveTab();
+      };
+      const waitForCooldown = async () => {
+        while (!scanCancelRequested && Date.now() < cooldownUntil) {
+          updateStatus(`网站提示请求过快，冷却 ${Math.ceil((cooldownUntil - Date.now()) / 1000)} 秒后自动继续…`);
+          await sleep(Math.min(1000, cooldownUntil - Date.now()));
+        }
+      };
+      let uiTimer = 0;
+      const refreshScanUi = () => {
+        uiTimer = 0;
+        if (panel && !panel.hidden && listContainer && listContainer.style.display !== 'none' && ['roles', 'archives', 'masks'].includes(activeTab)) renderActiveTab();
         updateReport();
         populateAuthorSelect();
-        const completedDetails = roles.filter(item => item?._detailScanned).length;
-        const detailPct = roles.length ? (completedDetails / roles.length) * 100 : 100;
-        setPhase('阶段 2/2 · 逐个解析角色详情', detailPct);
-        updateStatus(`解析角色详情 ${completedDetails}/${roles.length}（${Math.floor(detailPct)}%）`);
-        // 不再额外等待 120ms；详情接口响应后立即进入下一条，减少纯等待时间。
+        progressTick();
+      };
+      const scheduleScanUi = () => { if (!uiTimer) uiTimer = setTimeout(refreshScanUi, 900); };
+      const progressTick = () => {
+        const completed = roles.filter(item => item?._detailScanned).length;
+        const pct = roles.length ? (completed / roles.length) * 100 : 100;
+        setPhase('阶段 2/2 · 逐个解析角色详情', pct);
+        updateStatus(`解析角色详情 ${completed}/${roles.length}（${Math.floor(pct)}%）`);
+      };
+      const applyDetail = async (role, detailData) => {
+        const d = detailData?.data?.data || detailData?.data || detailData?.character || detailData;
+        const foundTags = extractRoleTags(d);
+        if (foundTags.length) role.tags = foundTags;
+        { const sc = extractShareCodeFromDetail(d); if (sc) role.shareCode = sc; }
+        const detailLooksLikeCharacter = Boolean(d && typeof d === 'object' && !Array.isArray(d) &&
+          (d.id || d.characterId || d.name || d.characterName || d.authorId || d.authorName));
+        const statusText = String(d?.status ?? d?.linkStatus ?? d?.state ?? '').toLowerCase();
+        const detailExplicitlyDeleted = d?.isDeleted === true || d?.deleted === true || d?.isAvailable === false || d?.available === false ||
+          /^(deleted|removed|expired|offline|unavailable|disabled|下架|已下架|已删除|失效)$/.test(statusText);
+        role.linkStatus = (!detailLooksLikeCharacter || detailExplicitlyDeleted) ? 'deleted' : 'active';
+        const authorInfo = extractAuthorInfo(d);
+        if (authorInfo.name && authorInfo.name !== role.name) role.authorName = authorInfo.name;
+        if (authorInfo.id) role.authorId = authorInfo.id;
+        // 作者只有 ID 时，调用站点用户资料接口补全作者名称。
+        if ((!role.authorName || role.authorName === '未知作者' || role.authorName === role.name) && role.authorId) {
+          try {
+            // 同一作者只请求一次资料（很多卡来自同一作者）。
+            const authorKey = String(role.authorId);
+            if (!authorProfileCache.has(authorKey)) authorProfileCache.set(authorKey, apiRequest(`/api/users/profiles?userId=${encodeURIComponent(authorKey)}`).catch(err => { authorProfileCache.delete(authorKey); throw err; }));
+            const profileData = await authorProfileCache.get(authorKey);
+            const profile = profileData?.data?.data || profileData?.data || profileData?.profile || profileData;
+            const profileName = [profile?.username, profile?.nickname, profile?.nickName, profile?.name, profile?.displayName]
+              .find(v => typeof v === 'string' && v.trim());
+            if (profileName && profileName.trim() !== role.name) role.authorName = profileName.trim();
+            // ChatMufy 用户资料接口不保证返回 profileUrl；作者主页实际路由为 /profile/role?id=<UUID>。
+            const profileUserId = String(profile?.userId || profile?.user_id || role.authorId || '').trim();
+            if (profileUserId) role.authorUrl = new URL(`/profile/role?id=${encodeURIComponent(profileUserId)}`, location.origin).href;
+          } catch (profileError) {
+            console.debug('[MufyCard 4.2.6] 作者资料读取失败：', role.authorId, profileError);
+          }
+        }
+        if (role.authorName === role.name) role.authorName = '未知作者';
+        const maskId = d?.defaultMaskId ?? d?.maskId ?? d?.default_mask_id;
+        if (maskId != null) {
+          role.maskId = String(maskId);
+          role.maskName = maskMap.get(role.maskId) || d?.defaultMaskName || d?.maskName || d?.mask?.name || `面具ID:${role.maskId}`;
+        }
+      };
+      // 读取一个角色：返回 true 表示得到明确结果（正常/删除），false 表示本轮未能确认，稍后补扫。
+      const scanOneRole = async role => {
+        for (let attempt = 0; attempt < 3 && !scanCancelRequested; attempt++) {
+          if (!(await acquireSlot())) return false;
+          let slotHeld = true;
+          const releaseSlot = () => { if (slotHeld) { slotHeld = false; activeRequests--; } };
+          try {
+            const detailData = await apiRequest(`/api/characters/get?id=${encodeURIComponent(role.id)}`);
+            releaseSlot();
+            // 成功后逐步缩小间隔，在网站的限流线附近稳定运行。
+            minGap = minGap < 20 ? 0 : minGap * 0.96; rateStreak = 0;
+            await applyDetail(role, detailData);
+            role._detailScanned = true; role.detailError = ''; role.lastCheckedAt = Date.now();
+            authFailures = 0;
+            successStreak++;
+            if (successStreak >= 10) rateHits = 0;
+            if (successStreak >= 25 && detailLimit < MAX_DETAIL_WORKERS && Date.now() - lastRateAt > 20000) { detailLimit++; successStreak = 0; }
+            return true;
+          } catch (err) {
+            releaseSlot();
+            const msg = String(err?.message || err).slice(0, 220);
+            // 安卓切后台/锁屏时网络被挂起：这次失败不算，回到前台后重新请求。
+            if (pageIsUnreachable()) { attempt--; continue; }
+            const kind = classifyDetailError(msg);
+            if (kind === 'deleted') { role.linkStatus = 'deleted'; role._detailScanned = true; role.detailError = ''; role.lastCheckedAt = Date.now(); return true; }
+            role.detailError = msg;
+            if (kind === 'ratelimit') { setCooldown(); attempt--; if (rateHits > 12) return false; continue; }
+            if (kind === 'auth') {
+              authFailures++;
+              authToken = ''; scanStoredAuth();
+              if (authFailures >= 3) {
+                setScanPaused(true);
+                updateStatus('⏸ 登录凭证失效：请在网站上随便打开一个角色聊天（让网站刷新登录），再点「继续扫描」。', 'err');
+                authFailures = 0;
+                await waitIfPaused();
+                scanStoredAuth();
+              }
+              continue;
+            }
+            await sleep(600 * (attempt + 1));
+          }
+        }
+        return false;
+      };
+      const runDetailQueue = async queue => {
+        let cursor = 0;
+        const worker = async () => {
+          while (!scanCancelRequested && cursor < queue.length) {
+            const role = queue[cursor++];
+            if (role._detailScanned) continue;
+            await scanOneRole(role);
+            saveScanCacheSoon();
+            scheduleScanUi();
+          }
+        };
+        await Promise.all(Array.from({ length: Math.max(1, Math.min(MAX_DETAIL_WORKERS, queue.length)) }, () => worker()));
+        clearTimeout(uiTimer); refreshScanUi();
+      };
+      // 第 1 轮读全部；之后只补扫未确认的角色，等待时间逐轮拉长。连续两轮毫无进展才停止，不再「失败 8 个就放弃」。
+      let pendingQueue = roles.filter(role => !role._detailScanned);
+      let stalledRounds = 0;
+      for (let round = 0; round < 8 && pendingQueue.length && !scanCancelRequested; round++) {
+        if (round > 0) {
+          const wait = Math.min(30000, 3000 * Math.pow(2, round - 1));
+          updateStatus(`还有 ${pendingQueue.length} 个角色未确认，${Math.round(wait / 1000)} 秒后进行第 ${round} 轮补扫…`);
+          await sleep(wait);
+          await waitUntilPageReachable();
+        }
+        const before = pendingQueue.length;
+        await runDetailQueue(pendingQueue);
+        pendingQueue = roles.filter(role => !role._detailScanned);
+        stalledRounds = pendingQueue.length >= before ? stalledRounds + 1 : 0;
+        if (stalledRounds >= 2) break;
       }
 
       if (scanCancelRequested) return;
+      // 仍未确认的角色：一定写明原因（这正是以前「只显示待确认」的情况）。
+      for (const role of roles) {
+        if (role._detailScanned) continue;
+        if (!role.detailError) role.detailError = '本次未能读取详情（扫描被中断或尚未轮到）';
+      }
       await saveScanCache();
-      clearResumeState();
+      await clearResumeState();
       populateAuthorSelect();
+      renderActiveTab(); updateReport();
       setPhase('阶段 2/2 · 扫描完成', 100);
-      updateStatus(updateOnly ? `✅ 更新完成：当前共 ${roles.length} 个角色，本次新增详情 ${detailRoles.length} 个` : `✅ 扫描完成，共 ${roles.length} 个角色`, 'ok');
-      // 无论是否允许通知，都完成扫描；若在后台完成，则记录状态，切回页面时提示。
-      notifyScanComplete(roles.length);
+      const unresolved = roles.filter(r => !r._detailScanned);
+      const stillUnknown = unresolved.filter(r => !r.linkStatus || r.linkStatus === 'unknown').length;
+      const stale = unresolved.length - stillUnknown;
+      const tail = [stillUnknown ? `${stillUnknown} 个待确认` : '', stale ? `${stale} 个沿用上次结果` : ''].filter(Boolean).join('，');
+      updateStatus(tail ? `⚠️ 扫描完成，共 ${roles.length} 个角色；${tail}（列表里能看到原因），可再点「开始扫描」补扫` : `✅ 扫描完成，共 ${roles.length} 个角色`, tail ? 'err' : 'ok');
+      notifyScanComplete(roles.length, tail);
     } catch (e) {
+      // 读列表阶段失败：把上次的列表放回界面（缓存从未被删除）。
+      if (!scannedRoles.length && priorRoleById.size) { scannedRoles = [...priorRoleById.values()]; renderActiveTab(); updateReport(); populateAuthorSelect(); }
       if (scanCancelRequested) return;
-      console.error('[MufyCard 4.2.3] 扫描失败：', e);
+      console.error('[MufyCard 4.2.6] 扫描失败：', e);
       updateStatus(`❌ 扫描失败：${e.message || e}`, 'err');
       window.alert(`扫描失败：${e.message || e}`);
     } finally {
@@ -1681,6 +2182,8 @@
       btn.disabled = false;
       btn.textContent = '开始扫描';
       panel.querySelector('#btn-update-status').disabled = false;
+      { const rp = panel.querySelector('#btn-retry-pending'); if (rp) rp.disabled = false; }
+      updateReport();
       pauseBtn.disabled = true;
       pauseBtn.textContent = '暂停扫描';
       const controls = panel.querySelector('#scan-controls');
@@ -1753,11 +2256,34 @@
     const full=JSON.stringify(wardrobeData);
     const light=JSON.stringify({...wardrobeData,user:{...wardrobeData.user,items:wardrobeData.user.items.map(i=>({...i,image:''}))},char:{...wardrobeData.char,items:wardrobeData.char.items.map(i=>({...i,image:''}))}});
     let dbSaved=false,backupSaved=false;
-    try{await writeWardrobeDB(wardrobeData);dbSaved=true;}catch(e){console.warn('[MufyCard] 衣柜 IndexedDB 保存失败，改用脚本独立存储',e);}
-    try{backupSaved=await persistentWrite(WARDROBE_KEY,full);}catch(e){console.warn('[MufyCard] 衣柜独立存储失败',e);}
+    // 4.2.6：IndexedDB 存完整衣柜（含图片）。脚本管理器存储只在体积不大时存完整版，
+    // 太大时只存不含图片的文字备份——以前每次保存都把十几 MB 写进脚本存储两遍并回读，安卓上会卡住。
+    try{await withTimeoutMufy(writeWardrobeDB(wardrobeData),30000,'IndexedDB 保存超时');dbSaved=true;}catch(e){console.warn('[MufyCard] 衣柜 IndexedDB 保存失败，改用脚本独立存储',e);}
+    try{
+      if(full.length<=3000000)backupSaved=await withTimeoutMufy(persistentWrite(WARDROBE_KEY,full),20000,'脚本存储保存超时');
+      else if(dbSaved)backupSaved=await withTimeoutMufy(quickScriptWrite(WARDROBE_KEY,light),20000,'脚本存储保存超时');
+      else backupSaved=await withTimeoutMufy(quickScriptWrite(WARDROBE_KEY,full),30000,'脚本存储保存超时');
+    }catch(e){console.warn('[MufyCard] 衣柜独立存储失败',e);}
     try{W.localStorage.setItem(WARDROBE_KEY,light);}catch(_){}
     if(dbSaved||backupSaved){showToast('衣柜已保存到本地。','ok');return true;}
     showToast('衣柜保存失败：浏览器本地存储不可用。请先导出备份后重试。','err');return false;
+  }
+  // 4.2.4：指令库/备忘录增加 IndexedDB 主存储（衣柜已验证在安卓 Edge 上可用），不受 localStorage 配额影响。
+  const LIST_DB='mufycard_lists_db_v1';
+  function openListDB(){return new Promise((resolve,reject)=>{if(!W.indexedDB){reject(new Error('IndexedDB 不可用'));return;}const req=W.indexedDB.open(LIST_DB,1);req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('lists'))req.result.createObjectStore('lists');};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
+  async function readListRecord(key){const db=await openListDB();return new Promise((resolve,reject)=>{const tx=db.transaction('lists','readonly'),req=tx.objectStore('lists').get(key);req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error);tx.oncomplete=()=>db.close();});}
+  async function writeListRecord(key,items){const db=await openListDB();return new Promise((resolve,reject)=>{const tx=db.transaction('lists','readwrite');tx.objectStore('lists').put({revision:Date.now(),items:JSON.parse(JSON.stringify(items))},key);tx.oncomplete=()=>{db.close();resolve(true);};tx.onerror=()=>{const e=tx.error;db.close();reject(e);};tx.onabort=()=>{const e=tx.error;db.close();reject(e||new Error('事务中断'));};});}
+  // 按条目合并而不是“哪份长用哪份”：既不丢数据，也不会让已删除的条目复活。
+  function mergeListSources(record,legacyLists){
+    const keyOf=x=>String(x.id||x.name||x.title||JSON.stringify(x));
+    const map=new Map(),revision=record?Number(record.revision)||0:0;
+    if(record&&Array.isArray(record.items))for(const x of record.items)if(x)map.set(keyOf(x),x);
+    for(const list of legacyLists)for(const x of list){
+      if(!x)continue;const k=keyOf(x),old=map.get(k),t=Number(x.updatedAt)||0;
+      if(old){if(t>(Number(old.updatedAt)||0))map.set(k,x);}
+      else if(!record||t>revision)map.set(k,x);
+    }
+    return [...map.values()];
   }
   const COMMANDS_KEY = 'mufycard_command_library_v1';
   let commandItems = [];
@@ -1770,14 +2296,20 @@
     try{const raw=W.localStorage.getItem(COMMANDS_KEY);if(raw!==null){const v=JSON.parse(raw);if(Array.isArray(v))candidates.push(v.filter(x=>x&&typeof x.name==='string'&&typeof x.text==='string'));}}catch(e){console.debug('[MufyCard] 指令库 localStorage 数据无效',e);}
     try{if(typeof GM!=='undefined'&&typeof GM.getValue==='function'){const raw=await GM.getValue(COMMANDS_KEY,null);const v=typeof raw==='string'?JSON.parse(raw):raw;if(Array.isArray(v))candidates.push(v.filter(x=>x&&typeof x.name==='string'&&typeof x.text==='string'));}}catch(e){console.debug('[MufyCard] 指令库 GM.getValue 读取失败',e);}
     try{if(typeof GM_getValue==='function'){const raw=await GM_getValue(COMMANDS_KEY,null);const v=typeof raw==='string'?JSON.parse(raw):raw;if(Array.isArray(v))candidates.push(v.filter(x=>x&&typeof x.name==='string'&&typeof x.text==='string'));}}catch(e){console.debug('[MufyCard] 指令库 GM_getValue 读取失败',e);}
-    // 非破坏性恢复：空数组不能覆盖另一份非空备份；多份数据不同时暂取条目较多的一份。
-    return candidates.sort((a,b)=>b.length-a.length)[0]||[];
+    let record=null;try{record=await readListRecord(COMMANDS_KEY);}catch(e){console.warn('[MufyCard] 指令库 IndexedDB 读取失败',e);}
+    return mergeListSources(record,candidates);
   }
   async function loadCommandItemsPersistent(){
-    try{const recovered=await readCommandArrayFromStorage();if(recovered.length>=commandItems.length)commandItems=recovered;if(commandItems.length){const serialized=JSON.stringify(commandItems);try{W.localStorage.setItem(COMMANDS_KEY,serialized);}catch(_){}try{if(typeof GM!=='undefined'&&typeof GM.setValue==='function')await GM.setValue(COMMANDS_KEY,serialized);else if(typeof GM_setValue==='function')await GM_setValue(COMMANDS_KEY,serialized);}catch(e){console.debug('[MufyCard] 指令库恢复回写失败',e);}}}catch(e){console.debug('[MufyCard] 指令库持久化读取失败',e);}
+    try{commandItems=await readCommandArrayFromStorage();if(commandItems.length){writeListRecord(COMMANDS_KEY,commandItems).catch(e=>console.warn('[MufyCard] 指令库 IndexedDB 回写失败',e));const serialized=JSON.stringify(commandItems);try{W.localStorage.setItem(COMMANDS_KEY,serialized);}catch(_){}try{if(typeof GM!=='undefined'&&typeof GM.setValue==='function')await GM.setValue(COMMANDS_KEY,serialized);else if(typeof GM_setValue==='function')await GM_setValue(COMMANDS_KEY,serialized);}catch(e){console.debug('[MufyCard] 指令库恢复回写失败',e);}}}catch(e){console.debug('[MufyCard] 指令库持久化读取失败',e);}
   }
-  async function saveCommandItems(){
-    const serialized=JSON.stringify(commandItems);let successes=0;
+  let commandSaveQueue=Promise.resolve();
+  function saveCommandItems(){
+    const snapshot=JSON.stringify(commandItems),task=commandSaveQueue.catch(()=>{}).then(()=>writeCommandSnapshot(snapshot));
+    commandSaveQueue=task;return task;
+  }
+  async function writeCommandSnapshot(serialized){
+    let successes=0;
+    try{await writeListRecord(COMMANDS_KEY,JSON.parse(serialized));successes++;}catch(e){console.warn('[MufyCard] 指令库 IndexedDB 写入失败',e);}
     try{W.localStorage.setItem(COMMANDS_KEY,serialized);if(W.localStorage.getItem(COMMANDS_KEY)===serialized)successes++;}catch(e){console.warn('[MufyCard] 指令库 localStorage 写入失败',e);}
     try{if(typeof GM!=='undefined'&&typeof GM.setValue==='function'){await GM.setValue(COMMANDS_KEY,serialized);if(typeof GM.getValue==='function'&&(await GM.getValue(COMMANDS_KEY,null))===serialized)successes++;}}catch(e){console.warn('[MufyCard] 指令库 GM 存储失败',e);}
     try{if(typeof GM_setValue==='function'){await GM_setValue(COMMANDS_KEY,serialized);if(typeof GM_getValue==='function'&&(await GM_getValue(COMMANDS_KEY,null))===serialized)successes++;}}catch(e){console.warn('[MufyCard] 指令库旧版 GM 存储失败',e);}
@@ -1830,8 +2362,35 @@
   try{const x=JSON.parse(W.localStorage.getItem(STICKER_KEY)||'null');if(x&&Array.isArray(x.categories)&&Array.isArray(x.items))stickerData=x;}catch(_){}
   function saveStickers(){const raw=JSON.stringify(stickerData);let pageSaved=false;try{W.localStorage.setItem(STICKER_KEY,raw);pageSaved=true;}catch(e){console.warn('[MufyCard] 表情包网页存储失败，转存脚本空间',e);}const gmWrite=mirrorToScriptStorage(STICKER_KEY,raw);if(!pageSaved&&typeof GM==='undefined'&&typeof GM_setValue!=='function'){showToast('表情包保存失败：当前浏览器存储空间不足。','err');return false;}void gmWrite;return true;}
   function openStickerPage(){stickerCategory='默认';stickerMulti=false;stickerSelected.clear();renderStickerPage();}
-  function renderStickerPage(){const page=panel.querySelector('#wardrobe-page');['roles-toolbar','archive-toolbar','mask-toolbar','list-container'].forEach(id=>panel.querySelector('#'+id).style.display='none');panel.querySelector('#more-page').classList.remove('active');page.classList.add('active');panel.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active',b.id==='tab-more'));const cats=['全部',...stickerData.categories];const items=stickerData.items.filter(x=>stickerCategory==='全部'||x.category===stickerCategory);page.innerHTML=`<div class="wardrobe-head"><button id="st-back">← 返回</button><strong>👀 小u表情包</strong><div style="display:flex;gap:6px"><button id="st-add">＋ 导入</button></div></div><div class="wardrobe-tools"><button id="st-newcat">＋ 分类</button><button id="st-multi">${stickerMulti?'退出多选':'多选'}</button>${stickerMulti?'<button id="st-all">全选</button><button id="st-move">批量移动</button><button id="st-delete">批量删除</button><span>已选 '+stickerSelected.size+'</span>':''}</div><div class="sticker-layout"><nav class="sticker-cats">${cats.map(c=>`<button class="sticker-cat ${c===stickerCategory?'active':''}" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')}</nav><div class="sticker-content"><div class="sticker-grid">${items.length?items.map(x=>`<article class="sticker-card" data-sid="${escapeHtml(x.id)}">${stickerMulti?`<input class="sticker-select" type="checkbox" ${stickerSelected.has(x.id)?'checked':''}>`:''}<div class="sticker-preview"><img loading="lazy" src="${escapeHtml(x.url)}" alt="${escapeHtml(x.description)}" onerror="this.style.display='none';this.parentElement.textContent='图片加载失败'"/></div><div class="sticker-actions"><button class="sticker-copy" data-copy-sticker="${escapeHtml(x.id)}">一键复制</button><button class="sticker-edit" data-edit-sticker="${escapeHtml(x.id)}">编辑</button></div></article>`).join(''):'<div style="grid-column:1/-1;text-align:center;color:var(--dim);padding:30px 8px">这个分类还没有表情包</div>'}</div></div></div>`;
-    page.querySelector('#st-back').onclick=showMorePage;page.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{stickerCategory=b.dataset.cat;stickerSelected.clear();renderStickerPage();});page.querySelector('#st-newcat').onclick=()=>{const n=prompt('请输入分类名称');if(!n||!n.trim())return;const name=n.trim();if(stickerData.categories.includes(name)){showToast('分类已存在。','err');return;}stickerData.categories.push(name);stickerCategory=name;saveStickers();renderStickerPage();};page.querySelector('#st-add').onclick=()=>showStickerImportChoices();page.querySelector('#st-multi').onclick=()=>{stickerMulti=!stickerMulti;stickerSelected.clear();renderStickerPage();};const all=page.querySelector('#st-all');if(all)all.onclick=()=>{items.forEach(x=>stickerSelected.add(x.id));renderStickerPage();};const del=page.querySelector('#st-delete');if(del)del.onclick=()=>{if(!stickerSelected.size)return;if(!confirm(`确定删除选中的 ${stickerSelected.size} 个表情包？`))return;stickerData.items=stickerData.items.filter(x=>!stickerSelected.has(x.id));stickerSelected.clear();saveStickers();renderStickerPage();};const move=page.querySelector('#st-move');if(move)move.onclick=()=>{if(!stickerSelected.size)return;const opts=stickerData.categories.map((c,i)=>`${i+1}. ${c}`).join('\n');const n=prompt('输入目标分类序号：\n'+opts);const idx=Number(n)-1;if(!Number.isInteger(idx)||idx<0||idx>=stickerData.categories.length)return;const cat=stickerData.categories[idx];stickerData.items.forEach(x=>{if(stickerSelected.has(x.id))x.category=cat;});stickerSelected.clear();saveStickers();stickerCategory=cat;renderStickerPage();};page.querySelectorAll('.sticker-card').forEach(card=>{const cb=card.querySelector('.sticker-select');if(cb)cb.onchange=()=>{cb.checked?stickerSelected.add(card.dataset.sid):stickerSelected.delete(card.dataset.sid);};});page.querySelectorAll('[data-copy-sticker]').forEach(b=>b.onclick=async()=>{const x=stickerData.items.find(i=>i.id===b.dataset.copySticker);if(!x)return;const text=`$表情包：${x.description}：${x.url}`;try{await copyText(text);showToast('表情包内容已复制。','ok');}catch(_){showToast('复制失败，请检查剪贴板权限。','err');}});page.querySelectorAll('[data-edit-sticker]').forEach(b=>b.onclick=()=>editSticker(b.dataset.editSticker));}
+  function renderStickerPage(){const page=panel.querySelector('#wardrobe-page');['roles-toolbar','archive-toolbar','mask-toolbar','list-container'].forEach(id=>panel.querySelector('#'+id).style.display='none');panel.querySelector('#more-page').classList.remove('active');page.classList.add('active');panel.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active',b.id==='tab-more'));const cats=['全部',...stickerData.categories];const items=stickerData.items.filter(x=>stickerCategory==='全部'||x.category===stickerCategory);page.innerHTML=`<div class="wardrobe-head"><button id="st-back">← 返回</button><strong>👀 小u表情包</strong><div style="display:flex;gap:6px"><button id="st-add">＋ 导入</button></div></div><div class="wardrobe-tools"><button id="st-newcat">＋ 分类</button><button id="st-catmanage">分类管理</button><button id="st-multi">${stickerMulti?'退出多选':'多选'}</button>${stickerMulti?'<button id="st-all">全选</button><button id="st-move">批量移动</button><button id="st-delete">批量删除</button><span>已选 '+stickerSelected.size+'</span>':''}</div><div class="sticker-layout"><nav class="sticker-cats">${cats.map(c=>`<button class="sticker-cat ${c===stickerCategory?'active':''}" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')}</nav><div class="sticker-content"><div class="sticker-grid">${items.length?items.map(x=>`<article class="sticker-card" data-sid="${escapeHtml(x.id)}">${stickerMulti?`<input class="sticker-select" type="checkbox" ${stickerSelected.has(x.id)?'checked':''}>`:''}<div class="sticker-preview"><img loading="lazy" src="${escapeHtml(x.url)}" alt="${escapeHtml(x.description)}" onerror="this.style.display='none';this.parentElement.textContent='图片加载失败'"/></div><div class="sticker-actions"><button class="sticker-copy" data-copy-sticker="${escapeHtml(x.id)}">一键复制</button><button class="sticker-edit" data-edit-sticker="${escapeHtml(x.id)}">编辑</button></div><button type="button" class="sticker-del" data-del-sticker="${escapeHtml(x.id)}" title="删除这个表情包" aria-label="删除这个表情包">🗑</button></article>`).join(''):'<div style="grid-column:1/-1;text-align:center;color:var(--dim);padding:30px 8px">这个分类还没有表情包</div>'}</div></div></div>`;
+    page.querySelector('#st-back').onclick=showMorePage;page.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{stickerCategory=b.dataset.cat;stickerSelected.clear();renderStickerPage();});page.querySelector('#st-newcat').onclick=()=>{const n=prompt('请输入分类名称');if(!n||!n.trim())return;const name=n.trim();if(stickerData.categories.includes(name)){showToast('分类已存在。','err');return;}stickerData.categories.push(name);stickerCategory=name;saveStickers();renderStickerPage();};page.querySelector('#st-add').onclick=()=>showStickerImportChoices();page.querySelector('#st-catmanage').onclick=()=>showStickerCategoryManager();page.querySelector('#st-multi').onclick=()=>{stickerMulti=!stickerMulti;stickerSelected.clear();renderStickerPage();};const all=page.querySelector('#st-all');if(all)all.onclick=()=>{items.forEach(x=>stickerSelected.add(x.id));renderStickerPage();};const del=page.querySelector('#st-delete');if(del)del.onclick=()=>{if(!stickerSelected.size)return;if(!confirm(`确定删除选中的 ${stickerSelected.size} 个表情包？`))return;stickerData.items=stickerData.items.filter(x=>!stickerSelected.has(x.id));stickerSelected.clear();saveStickers();renderStickerPage();};const move=page.querySelector('#st-move');if(move)move.onclick=()=>{if(!stickerSelected.size)return;const opts=stickerData.categories.map((c,i)=>`${i+1}. ${c}`).join('\n');const n=prompt('输入目标分类序号：\n'+opts);const idx=Number(n)-1;if(!Number.isInteger(idx)||idx<0||idx>=stickerData.categories.length)return;const cat=stickerData.categories[idx];stickerData.items.forEach(x=>{if(stickerSelected.has(x.id))x.category=cat;});stickerSelected.clear();saveStickers();stickerCategory=cat;renderStickerPage();};page.querySelectorAll('.sticker-card').forEach(card=>{const cb=card.querySelector('.sticker-select');if(cb)cb.onchange=()=>{cb.checked?stickerSelected.add(card.dataset.sid):stickerSelected.delete(card.dataset.sid);};});page.querySelectorAll('[data-copy-sticker]').forEach(b=>b.onclick=async()=>{const x=stickerData.items.find(i=>i.id===b.dataset.copySticker);if(!x)return;const text=`$表情包：${x.description}：${x.url}`;try{await copyText(text);showToast('表情包内容已复制。','ok');}catch(_){showToast('复制失败，请检查剪贴板权限。','err');}});page.querySelectorAll('[data-edit-sticker]').forEach(b=>b.onclick=()=>editSticker(b.dataset.editSticker));page.querySelectorAll('[data-del-sticker]').forEach(b=>b.onclick=e=>{e.stopPropagation();const x=stickerData.items.find(i=>i.id===b.dataset.delSticker);if(!x)return;if(!confirm(`删除这个表情包？${x.description?`\n「${x.description.slice(0,30)}」`:''}`))return;stickerData.items=stickerData.items.filter(i=>i.id!==x.id);stickerSelected.delete(x.id);saveStickers();renderStickerPage();showToast('已删除。','ok');});}
+  function showStickerCategoryManager(){
+    const page=panel.querySelector('#wardrobe-page');
+    const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
+    const counts=c=>stickerData.items.filter(x=>x.category===c).length;
+    overlay.innerHTML=`<section class="wardrobe-detail" style="max-width:360px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>表情包分类管理</strong><button type="button" data-close>×</button></div><p style="font-size:12px;color:#bdbdca">改名只改分类名，里面的表情包不变；删除分类时，里面的表情包会移到「默认」（「默认」分类不能删除）。按住右边的 ≡ 上下拖动可以调整顺序。</p><div style="display:grid;gap:7px">${stickerData.categories.map((c,i)=>`<div data-sort-row="${escapeHtml(c)}" style="display:flex;align-items:center;gap:6px;padding:7px;border:1px solid #484454;border-radius:8px"><span style="overflow-wrap:anywhere;flex:1;min-width:0">${escapeHtml(c)} <small style="color:var(--dim)">(${counts(c)})</small></span><button type="button" data-rename-sticker-cat="${escapeHtml(c)}">改名</button>${c==='默认'?'':`<button type="button" data-delete-sticker-cat="${escapeHtml(c)}">删除</button>`}<span class="drag-handle" data-drag title="按住拖动排序" aria-label="按住拖动排序">≡</span></div>`).join('')}</div></section>`;
+    page.appendChild(overlay);
+    overlay.querySelector('[data-close]').onclick=()=>overlay.remove();
+    overlay.addEventListener('click',e=>{if(e.target===overlay)overlay.remove();});
+    makeDragSortable(overlay,order=>{stickerData.categories=order.filter(c=>stickerData.categories.includes(c));saveStickers();renderStickerPage();if(!overlay.isConnected)showStickerCategoryManager();});
+    overlay.querySelectorAll('[data-delete-sticker-cat]').forEach(btn=>btn.onclick=()=>{
+      const name=btn.dataset.deleteStickerCat; if(name==='默认')return;
+      const n=stickerData.items.filter(x=>x.category===name).length;
+      if(!confirm(`删除分类「${name}」？${n?`里面的 ${n} 个表情包会移到「默认」。`:''}`))return;
+      if(!stickerData.categories.includes('默认'))stickerData.categories.unshift('默认');
+      stickerData.items.forEach(x=>{if(x.category===name)x.category='默认';});
+      stickerData.categories=stickerData.categories.filter(c=>c!==name);
+      if(stickerCategory===name)stickerCategory='默认';
+      saveStickers();overlay.remove();renderStickerPage();showStickerCategoryManager();showToast(`已删除分类「${name}」${n?`，${n} 个表情包移到了「默认」`:''}。`,'ok');
+    });
+    overlay.querySelectorAll('[data-rename-sticker-cat]').forEach(btn=>btn.onclick=()=>{
+      const oldName=btn.dataset.renameStickerCat;const next=askCategoryRename(oldName,stickerData.categories);if(!next)return;
+      stickerData.categories=stickerData.categories.map(c=>c===oldName?next:c);
+      stickerData.items.forEach(x=>{if(x.category===oldName)x.category=next;});
+      if(stickerCategory===oldName)stickerCategory=next;
+      saveStickers();overlay.remove();renderStickerPage();showStickerCategoryManager();showToast(`已改名为「${next}」。`,'ok');
+    });
+  }
   function showStickerImportChoices(){
     const page=panel.querySelector('#wardrobe-page');
     const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
@@ -1903,14 +2462,16 @@
     try{const raw=W.localStorage.getItem(NOTES_KEY);if(raw!==null){const value=JSON.parse(raw);if(Array.isArray(value))candidates.push(value);}}catch(e){console.debug('[MufyCard] 备忘录网页存储读取失败',e);}
     try{if(typeof GM!=='undefined'&&typeof GM.getValue==='function'){const raw=await GM.getValue(NOTES_KEY,null);const value=typeof raw==='string'?JSON.parse(raw):raw;if(Array.isArray(value))candidates.push(value);}}catch(e){console.debug('[MufyCard] 备忘录 GM 存储读取失败',e);}
     try{if(typeof GM_getValue==='function'){const raw=await GM_getValue(NOTES_KEY,null);const value=typeof raw==='string'?JSON.parse(raw):raw;if(Array.isArray(value))candidates.push(value);}}catch(e){console.debug('[MufyCard] 备忘录旧版 GM 存储读取失败',e);}
-    return candidates.sort((a,b)=>b.length-a.length)[0]||[];
+    let record=null;try{record=await readListRecord(NOTES_KEY);}catch(e){console.warn('[MufyCard] 备忘录 IndexedDB 读取失败',e);}
+    return mergeListSources(record,candidates);
   }
   // 备忘录采用串行写入：避免连续新增/编辑多条时，异步 GM 存储写入顺序颠倒，旧快照最后覆盖新快照。
   let notesSaveQueue=Promise.resolve();
   async function saveNotes(){
     const raw=JSON.stringify(noteItems);
     const writeTask=notesSaveQueue.catch(()=>{}).then(async()=>{
-      let pageSaved=false,scriptSaved=false;
+      let pageSaved=false,scriptSaved=false,dbSaved=false;
+      try{await writeListRecord(NOTES_KEY,JSON.parse(raw));dbSaved=true;}catch(e){console.warn('[MufyCard] 备忘录 IndexedDB 写入失败',e);}
       // localStorage 同步写入，刷新/页面隐藏前也能立即留下最新完整列表。
       try{W.localStorage.setItem(NOTES_KEY,raw);pageSaved=W.localStorage.getItem(NOTES_KEY)===raw;}catch(e){console.warn('[MufyCard] 备忘录网页存储失败',e);}
       // GM 写入排队执行，防止多个保存请求并发完成时旧数据反向覆盖新数据。
@@ -1923,7 +2484,7 @@
           if(typeof GM_getValue==='function'){const check=await GM_getValue(NOTES_KEY,null);scriptSaved=(typeof check==='string'?check:JSON.stringify(check))===raw;}else scriptSaved=true;
         }
       }catch(e){console.warn('[MufyCard] 备忘录脚本存储失败',e);}
-      if(!pageSaved&&!scriptSaved){showToast('备忘录保存失败：浏览器没有成功保存数据。','err');return false;}
+      if(!pageSaved&&!scriptSaved&&!dbSaved){showToast('备忘录保存失败：浏览器没有成功保存数据。','err');return false;}
       return true;
     });
     notesSaveQueue=writeTask;
@@ -2313,7 +2874,7 @@
       if(isNew&&!committed&&!hasContent){editor.querySelector('[data-status]').textContent='输入内容后自动保存';return;}
       n.title=title.value;n.body=body.value;n.updatedAt=Date.now();
       if(isNew&&!committed){noteItems.unshift(n);committed=true;}
-      saveNotes();editor.querySelector('[data-status]').textContent='已保存';
+      const statusEl=editor.querySelector('[data-status]');statusEl.textContent='正在保存…';Promise.resolve(saveNotes()).then(ok=>{statusEl.textContent=ok?'已保存':'保存失败';}).catch(()=>{statusEl.textContent='保存失败';});
     };
     [title,body].forEach(el=>el.addEventListener('input',()=>{editor.querySelector('[data-status]').textContent='正在保存…';clearTimeout(timer);timer=setTimeout(save,250);}));
     editor.querySelector('[data-back]').onclick=()=>{clearTimeout(timer);save();editor.remove();renderNotesPage();};title.focus();
@@ -2351,7 +2912,7 @@
     panel.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active',b.id==='tab-more'));
     const group=wardrobeData[wardrobeType];
     const categories=['全部',...group.categories];
-    page.innerHTML=`<div class="wardrobe-head"><button id="wardrobe-back" type="button">← 返回</button><strong>${wardrobeType==='user'?'🎀 User 衣柜':'👔 Char 衣柜'}</strong><button id="wardrobe-add" type="button" title="新增预设">＋</button></div><div class="wardrobe-tools"><select id="wardrobe-filter" aria-label="筛选分类">${categories.map(c=>`<option ${c===wardrobeCategory?'selected':''}>${escapeHtml(c)}</option>`).join('')}</select><button id="wardrobe-category-add" type="button">＋ 分类</button><button id="wardrobe-category-manage" type="button">分类管理</button><button id="wardrobe-word-import" type="button">导入衣柜</button><button id="wardrobe-multiselect" type="button">${wardrobeMultiSelect?'退出多选':'多选'}</button>${wardrobeMultiSelect?`<button id="wardrobe-select-all" type="button">全选</button><button id="wardrobe-bulk-move" type="button">批量移动分类</button><button id="wardrobe-bulk-delete" type="button">批量删除</button><span class="wardrobe-bulk-status">已选 ${wardrobeSelectedIds.size} 件</span>`:''}</div><div class="wardrobe-grid" id="wardrobe-grid"></div>`;;
+    page.innerHTML=`<div class="wardrobe-head"><button id="wardrobe-back" type="button">← 返回</button><strong>${wardrobeType==='user'?'🎀 User 衣柜':'👔 Char 衣柜'}</strong><button id="wardrobe-add" type="button" title="新增预设">＋</button></div><div class="wardrobe-tools"><select id="wardrobe-filter" aria-label="筛选分类">${categories.map(c=>`<option ${c===wardrobeCategory?'selected':''}>${escapeHtml(c)}</option>`).join('')}</select><button id="wardrobe-category-add" type="button">＋ 分类</button><button id="wardrobe-category-manage" type="button">分类管理</button><button id="wardrobe-word-import" type="button">导入衣柜</button><button id="wardrobe-word-export" type="button">导出衣柜</button><button id="wardrobe-multiselect" type="button">${wardrobeMultiSelect?'退出多选':'多选'}</button>${wardrobeMultiSelect?`<button id="wardrobe-select-all" type="button">全选</button><button id="wardrobe-bulk-move" type="button">批量移动分类</button><button id="wardrobe-bulk-delete" type="button">批量删除</button><span class="wardrobe-bulk-status">已选 ${wardrobeSelectedIds.size} 件</span>`:''}</div><div class="wardrobe-grid" id="wardrobe-grid"></div>`;;
     page.querySelector('#wardrobe-back').onclick=showMorePage;
     page.querySelector('#wardrobe-add').onclick=()=>editWardrobeItem(null);
     page.querySelector('#wardrobe-filter').onchange=e=>{wardrobeCategory=e.target.value;wardrobeSelectedIds.clear();renderWardrobe();};
@@ -2362,7 +2923,7 @@
     const items=group.items.filter(i=>wardrobeCategory==='全部'||(Array.isArray(i.categories)?i.categories:(i.category?[i.category]:[])).includes(wardrobeCategory));
     if(!items.length){grid.innerHTML='<div style="grid-column:1/-1;text-align:center;color:#b8b8c5;padding:28px 8px">还没有这个分类的预设，点击右上角 ＋ 添加。</div>';}
     else {
-      grid.innerHTML=items.map(i=>`<article class="wardrobe-card ${wardrobeSelectedIds.has(i.id)?'is-selected':''}" data-id="${escapeHtml(i.id)}">${wardrobeMultiSelect?`<input class="wardrobe-select-box" type="checkbox" aria-label="选择此预设" ${wardrobeSelectedIds.has(i.id)?'checked':''}>`:''}${i.image?`<img class="wardrobe-thumb" src="${i.image}" alt="穿搭参考图">`:'<div class="wardrobe-noimg">暂无图片</div>'}<div class="wardrobe-cardtext"><div class="wardrobe-desc">${escapeHtml(i.description)}</div>${wardrobeMultiSelect?'':'<button class="wardrobe-copy" type="button" data-copy="'+escapeHtml(i.id)+'">复制</button>'}</div></article>`).join('');
+      grid.innerHTML=items.map(i=>`<article class="wardrobe-card ${wardrobeSelectedIds.has(i.id)?'is-selected':''}" data-id="${escapeHtml(i.id)}">${(()=>{const cs=Array.isArray(i.categories)?i.categories:(i.category?[i.category]:[]);if(!cs.length)return '';const show=wardrobeCategory!=='全部'&&cs.includes(wardrobeCategory)?wardrobeCategory:cs[0];return `<span class="wardrobe-cattag" title="${escapeHtml(cs.join('、'))}">${escapeHtml(show)}${cs.length>1?` +${cs.length-1}`:''}</span>`;})()}${wardrobeMultiSelect?`<input class="wardrobe-select-box" type="checkbox" aria-label="选择此预设" ${wardrobeSelectedIds.has(i.id)?'checked':''}>`:''}${i.image?`<img class="wardrobe-thumb" src="${i.image}" alt="穿搭参考图">`:'<div class="wardrobe-noimg">暂无图片</div>'}<div class="wardrobe-cardtext"><div class="wardrobe-desc">${escapeHtml(i.description)}</div>${wardrobeMultiSelect?'':'<button class="wardrobe-copy" type="button" data-copy="'+escapeHtml(i.id)+'">复制</button>'}</div></article>`).join('');
       grid.querySelectorAll('.wardrobe-card').forEach(card=>{card.addEventListener('click',e=>{if(e.target.closest('[data-copy]'))return;if(wardrobeMultiSelect){const id=card.dataset.id;if(wardrobeSelectedIds.has(id))wardrobeSelectedIds.delete(id);else wardrobeSelectedIds.add(id);renderWardrobe();return;}showWardrobeDetail(card.dataset.id);});});
       grid.querySelectorAll('.wardrobe-select-box').forEach(cb=>cb.addEventListener('click',e=>{e.stopPropagation();const id=cb.closest('.wardrobe-card').dataset.id;if(cb.checked)wardrobeSelectedIds.add(id);else wardrobeSelectedIds.delete(id);renderWardrobe();}));
       grid.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async e=>{e.stopPropagation();const i=group.items.find(x=>x.id===b.dataset.copy);if(!i)return;try{await W.navigator.clipboard.writeText(i.description);showToast('已复制完整穿搭描述。','ok');}catch(_){const ta=document.createElement('textarea');ta.value=i.description;page.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();showToast('已复制完整穿搭描述。','ok');}});
@@ -2370,13 +2931,65 @@
     const allBtn=page.querySelector('#wardrobe-select-all'); if(allBtn)allBtn.onclick=()=>{const all=items.every(i=>wardrobeSelectedIds.has(i.id));items.forEach(i=>all?wardrobeSelectedIds.delete(i.id):wardrobeSelectedIds.add(i.id));renderWardrobe();};
     const bulkBtn=page.querySelector('#wardrobe-bulk-move'); if(bulkBtn)bulkBtn.onclick=()=>showBulkCategoryDialog();
     const bulkDeleteBtn=page.querySelector('#wardrobe-bulk-delete'); if(bulkDeleteBtn)bulkDeleteBtn.onclick=async()=>{const ids=[...wardrobeSelectedIds];if(!ids.length){showToast('请先勾选需要删除的衣服。','err');return;}if(!confirm(`确定删除选中的 ${ids.length} 件穿搭吗？此操作无法撤销。`))return;group.items=group.items.filter(item=>!ids.includes(item.id));wardrobeSelectedIds.clear();if(await saveWardrobe()){wardrobeMultiSelect=false;renderWardrobe();showToast(`已删除 ${ids.length} 件穿搭。`,'ok');}};
-    page.querySelector('#wardrobe-word-import').onclick=()=>importWardrobeFile();
+    attachDirectFilePicker(page.querySelector('#wardrobe-word-import'),file=>importWardrobeFile(file));
+    page.querySelector('#wardrobe-word-export').onclick=()=>exportWardrobeDocx(wardrobeType);
+  }
+  // 4.2.7：分类改名的通用校验。返回新名称；取消或无效时返回 null。
+  function askCategoryRename(oldName,existing){
+    const input=prompt(`把分类「${oldName}」改成：`,oldName);
+    if(input===null)return null;
+    const clean=String(input).trim();
+    if(!clean){showToast('分类名称不能为空。','err');return null;}
+    if(clean===oldName)return null;
+    if(['全部','未分类'].includes(clean)){showToast(`「${clean}」是保留名称，请换一个。`,'err');return null;}
+    if(existing.includes(clean)){showToast('这个分类名称已经存在。','err');return null;}
+    return clean;
+  }
+  // 4.3.3：按住行尾的 ≡ 上下拖动排序（手机触摸和电脑鼠标都可用；靠近列表上下边缘会自动滚动）。
+  function makeDragSortable(root,onDone){
+    root.querySelectorAll('[data-sort-row] [data-drag]').forEach(handle=>{
+      handle.addEventListener('pointerdown',e=>{
+        if(e.button!==undefined&&e.button!==0)return;
+        e.preventDefault();e.stopPropagation();
+        const row=handle.closest('[data-sort-row]'),list=row.parentElement;
+        const before=[...list.querySelectorAll(':scope > [data-sort-row]')].map(r=>r.dataset.sortRow);
+        let scroller=list;while(scroller&&scroller!==root&&!(scroller.scrollHeight>scroller.clientHeight+2&&/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)))scroller=scroller.parentElement;
+        const grab=e.clientY-row.getBoundingClientRect().top;let lastY=e.clientY,raf=0;
+        try{handle.setPointerCapture(e.pointerId);}catch(_){}
+        row.classList.add('sort-dragging');
+        const place=()=>{
+          row.style.transform='';
+          let prev=row.previousElementSibling,next=row.nextElementSibling;
+          while(prev&&prev.matches('[data-sort-row]')){const r=prev.getBoundingClientRect();if(lastY<r.top+r.height/2){list.insertBefore(row,prev);prev=row.previousElementSibling;}else break;}
+          while(next&&next.matches('[data-sort-row]')){const r=next.getBoundingClientRect();if(lastY>r.top+r.height/2){list.insertBefore(next,row);next=row.nextElementSibling;}else break;}
+          row.style.transform=`translateY(${lastY-grab-row.getBoundingClientRect().top}px)`;
+        };
+        const tick=()=>{raf=0;if(scroller&&scroller!==root){const r=scroller.getBoundingClientRect();if(lastY<r.top+36)scroller.scrollTop-=8;else if(lastY>r.bottom-36)scroller.scrollTop+=8;else{place();return;}place();raf=requestAnimationFrame(tick);}else place();};
+        const move=ev=>{ev.preventDefault();lastY=ev.clientY;if(!raf)raf=requestAnimationFrame(tick);};
+        const up=()=>{
+          handle.removeEventListener('pointermove',move);handle.removeEventListener('pointerup',up);handle.removeEventListener('pointercancel',up);
+          if(raf)cancelAnimationFrame(raf);row.style.transform='';row.classList.remove('sort-dragging');
+          const after=[...list.querySelectorAll(':scope > [data-sort-row]')].map(r=>r.dataset.sortRow);
+          if(after.join('\u0001')!==before.join('\u0001'))onDone(after);
+        };
+        handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',up);handle.addEventListener('pointercancel',up);
+      });
+    });
   }
   function showWardrobeCategoryManager(){
     const group=wardrobeData[wardrobeType], page=panel.querySelector('#wardrobe-page');
     const overlay=document.createElement('div'); overlay.className='wardrobe-detail-backdrop';
-    overlay.innerHTML=`<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>分类管理</strong><button type="button" data-close>×</button></div><p style="font-size:12px;color:#bdbdca">删除分类只会移除分类及衣服与该分类的关联，不会删除衣服、图片或描述。</p><div style="display:grid;gap:7px">${group.categories.length?group.categories.map(c=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px;border:1px solid #484454;border-radius:8px"><span style="overflow-wrap:anywhere">${escapeHtml(c)}</span><button type="button" data-delete-category="${escapeHtml(c)}">删除分类</button></div>`).join(''):'<div style="font-size:12px;color:#aaaab8">暂无分类</div>'}</div></section>`;
+    overlay.innerHTML=`<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>分类管理</strong><button type="button" data-close>×</button></div><p style="font-size:12px;color:#bdbdca">改名只改分类名，衣服的描述和图片不变、仍在这个分类里。删除分类只会移除分类及衣服与该分类的关联，不会删除衣服、图片或描述。</p><div style="display:grid;gap:7px">${group.categories.length?group.categories.map((c,i)=>`<div data-sort-row="${escapeHtml(c)}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px;border:1px solid #484454;border-radius:8px"><span style="overflow-wrap:anywhere;flex:1;min-width:0">${escapeHtml(c)}</span><button type="button" data-rename-category="${escapeHtml(c)}">改名</button><button type="button" data-delete-category="${escapeHtml(c)}">删除分类</button><span class="drag-handle" data-drag title="按住拖动排序" aria-label="按住拖动排序">≡</span></div>`).join(''):'<div style="font-size:12px;color:#aaaab8">暂无分类</div>'}</div></section>`;
     page.appendChild(overlay); overlay.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>overlay.remove());
+    // 4.3.3：分类排序（顺序会影响筛选下拉框和衣柜页的分类显示顺序）。
+    makeDragSortable(overlay,async order=>{group.categories=order.filter(c=>group.categories.includes(c));if(await saveWardrobe()){renderWardrobe();if(!overlay.isConnected)showWardrobeCategoryManager();}});
+    overlay.querySelectorAll('[data-rename-category]').forEach(btn=>btn.onclick=async()=>{
+      const oldName=btn.dataset.renameCategory;const next=askCategoryRename(oldName,group.categories);if(!next)return;
+      group.categories=group.categories.map(c=>c===oldName?next:c);
+      for(const item of group.items){const old=Array.isArray(item.categories)?item.categories:(item.category?[item.category]:[]);item.categories=[...new Set(old.map(c=>c===oldName?next:c))];delete item.category;}
+      if(wardrobeCategory===oldName)wardrobeCategory=next;
+      if(await saveWardrobe()){overlay.remove();renderWardrobe();showWardrobeCategoryManager();showToast(`已改名为「${next}」。`,'ok');}
+    });
     overlay.querySelectorAll('[data-delete-category]').forEach(btn=>btn.onclick=async()=>{const name=btn.dataset.deleteCategory;if(!confirm(`确定删除分类「${name}」吗？衣服本身不会删除。`))return;group.categories=group.categories.filter(c=>c!==name);for(const item of group.items){const old=Array.isArray(item.categories)?item.categories:(item.category?[item.category]:[]);item.categories=old.filter(c=>c!==name);delete item.category;}if(wardrobeCategory===name)wardrobeCategory='全部';if(await saveWardrobe()){overlay.remove();renderWardrobe();showWardrobeCategoryManager();}});
   }
   function bindWardrobeMusicControls(page){
@@ -2400,48 +3013,310 @@
     panel.querySelector('#wardrobe-page').appendChild(overlay);overlay.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>overlay.remove());
     overlay.querySelector('[data-apply]').onclick=async()=>{const cats=[...overlay.querySelectorAll('#bulk-cats input:checked')].map(x=>x.value);if(!cats.length){showToast('请至少选择一个分类。','err');return;}const mode=overlay.querySelector('#bulk-mode').value;for(const item of group.items.filter(i=>ids.includes(i.id))){const old=Array.isArray(item.categories)?item.categories:(item.category?[item.category]:[]);item.categories=mode==='replace'?[...cats]:[...new Set([...old,...cats])];delete item.category;}if(await saveWardrobe()){overlay.remove();wardrobeSelectedIds.clear();wardrobeMultiSelect=false;renderWardrobe();}};
   }
-  async function importWardrobeFile(){
-    // 接受所有文件，由内容特征决定解析方式；不要只依赖扩展名/MIME（移动端文件提供器经常不给 MIME）。
+  // 4.2.6：把一个真实的（透明）文件输入框直接盖在按钮上，手指点到的就是输入框本身。
+  // 以前是用代码去点一个藏起来的 2px 输入框，安卓 Edge 上经常「选完文件没反应」。
+  function attachDirectFilePicker(button,onFile,accept=''){
+    if(!button||button.dataset.directPicker==='1')return;
+    button.dataset.directPicker='1';
+    const wrap=document.createElement('span');
+    wrap.style.cssText='position:relative;display:inline-flex;overflow:hidden;min-width:0;';button.style.flex='1 1 auto';
+    button.parentNode.insertBefore(wrap,button);wrap.appendChild(button);
+    button.tabIndex=-1;button.onclick=null;
+    const input=document.createElement('input');
+    input.type='file';if(accept)input.accept=accept;
+    input.setAttribute('aria-label',(button.textContent||'选择文件').trim());
+    input.title=(button.textContent||'选择文件').trim();
+    input.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:200px;z-index:3;margin:0;padding:0;border:0;';
+    let busy=false,poll=0;
+    const take=()=>{
+      const file=input.files&&input.files[0];if(!file||busy)return;
+      busy=true;clearInterval(poll);
+      Promise.resolve().then(()=>onFile(file)).catch(e=>{console.error('[MufyCard] 文件处理失败',e);showToast('导入失败：'+(e&&e.message||'文件内容无法识别'),'err');})
+        .finally(()=>{busy=false;try{input.value='';}catch(_){}});
+    };
+    input.addEventListener('change',take);input.addEventListener('input',take);
+    // 少数安卓版本选完文件不触发 change：回到页面后再主动检查几次。
+    input.addEventListener('click',()=>{
+      clearInterval(poll);let n=0;poll=setInterval(()=>{take();if(++n>90)clearInterval(poll);},700);
+      const again=()=>{setTimeout(take,80);setTimeout(take,900);};
+      W.addEventListener('focus',again,{once:true});document.addEventListener('visibilitychange',again,{once:true});
+    });
+    wrap.appendChild(input);
+    return input;
+  }
+  function setWardrobeImportStatus(text,type=''){
+    const page=panel?.querySelector('#wardrobe-page');if(!page)return;
+    let line=page.querySelector('#wardrobe-import-status');
+    if(!text){if(line)line.remove();return;}
+    if(!line){line=document.createElement('div');line.id='wardrobe-import-status';line.setAttribute('role','status');line.style.cssText='margin:6px 8px;padding:7px 9px;border:1px solid #6558a5;border-radius:8px;font-size:12px;line-height:1.45;color:#f2efff;background:#2a2540;overflow-wrap:anywhere;';const tools=page.querySelector('.wardrobe-tools');if(tools)tools.after(line);else page.prepend(line);}
+    line.style.borderColor=type==='err'?'#a64b5b':'#6558a5';
+    line.textContent=text;
+  }
+  // 衣柜图片压缩：长边最多 1080px、JPEG 质量 0.82。安卓上 78 张原图约 15MB，压缩后通常只剩几 MB。
+  const WARDROBE_IMAGE_MAX_SIDE=1080;
+  function loadImageFromUrl(url){return new Promise((resolve,reject)=>{const img=new Image();img.decoding='async';img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('图片解码失败'));img.src=url;});}
+  async function compressWardrobeImageBytes(bytes,mime,fallbackDataUrl,maxSide=WARDROBE_IMAGE_MAX_SIDE){
+    const toDataUrl=()=>{if(fallbackDataUrl)return fallbackDataUrl;let binary='';for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode.apply(null,bytes.subarray(i,Math.min(i+0x8000,bytes.length)));return `data:${mime};base64,${btoa(binary)}`;};
+    let img=null,objectUrl='';
+    try{objectUrl=URL.createObjectURL(new Blob([bytes],{type:mime}));img=await withTimeoutMufy(loadImageFromUrl(objectUrl),15000,'图片解码超时');}
+    catch(_){try{img=await withTimeoutMufy(loadImageFromUrl(toDataUrl()),15000,'图片解码超时');}catch(__){img=null;}}
+    finally{if(objectUrl)setTimeout(()=>{try{URL.revokeObjectURL(objectUrl);}catch(_){}},0);}
+    if(!img||!img.naturalWidth||!img.naturalHeight)return toDataUrl();
+    const scale=Math.min(1,maxSide/Math.max(img.naturalWidth,img.naturalHeight));
+    if(scale===1&&bytes.length<250000)return toDataUrl();
+    try{
+      const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+      const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);
+      const out=canvas.toDataURL('image/jpeg',0.82);canvas.width=canvas.height=0;
+      return out.length<bytes.length*1.37?out:toDataUrl();
+    }catch(e){console.warn('[MufyCard] 衣柜图片压缩失败，保留原图',e);return toDataUrl();}
+  }
+  // 4.2.4：统一的文件选择。部分安卓浏览器选完文件后 change 事件不触发，所以回到页面时再主动检查一次。
+  let activeFilePickerCleanup=null;
+  function pickFileRobust(accept,onFile){
+    if(activeFilePickerCleanup)activeFilePickerCleanup();
     const input=document.createElement('input');
     input.type='file';
-    input.accept='*/*';
+    input.accept=accept;
     input.style.cssText='position:fixed;left:1px;top:1px;width:2px;height:2px;opacity:0.01;z-index:2147483647;pointer-events:none;';
     input.setAttribute('aria-hidden','true');
-    const cleanup=()=>{try{input.remove();}catch(_){if(input.parentNode)input.parentNode.removeChild(input);}};
-    input.addEventListener('change',async()=>{
-      const file=input.files&&input.files[0];
-      if(!file){cleanup();return;}
+    let handled=false,poll=0,expire=0;
+    const check=()=>{if(handled)return;const file=input.files&&input.files[0];if(!file)return;handled=true;cleanup();Promise.resolve().then(()=>onFile(file)).catch(e=>{console.error('[MufyCard] 文件处理失败',e);showToast('导入失败：'+(e&&e.message||'文件内容无法识别'),'err');});};
+    const onVisible=()=>{setTimeout(check,50);setTimeout(check,800);};
+    const cleanup=()=>{clearInterval(poll);clearTimeout(expire);W.removeEventListener('focus',onVisible);document.removeEventListener('visibilitychange',onVisible);try{input.remove();}catch(_){}if(activeFilePickerCleanup===cleanup)activeFilePickerCleanup=null;};
+    activeFilePickerCleanup=cleanup;
+    input.addEventListener('change',check);
+    input.addEventListener('input',check);
+    W.addEventListener('focus',onVisible);
+    document.addEventListener('visibilitychange',onVisible);
+    poll=setInterval(check,700);
+    expire=setTimeout(cleanup,10*60*1000);
+    (document.body||document.documentElement).appendChild(input);
+    try{input.click();}catch(e){console.warn('[MufyCard] 文件选择器启动失败',e);showToast('无法打开文件选择器，请重试。','err');cleanup();}
+  }
+  function withTimeoutMufy(promise,ms,message){let timer;return Promise.race([Promise.resolve(promise),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(message)),ms);})]).finally(()=>clearTimeout(timer));}
+  async function readFileBufferRobust(file){
+    let buffer;
+    try{
+      buffer=await withTimeoutMufy(new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error||new Error('文件读取失败'));r.onabort=()=>reject(new Error('文件读取已取消'));r.readAsArrayBuffer(file);}),30000,'读取文件超时');
+    }catch(readerError){
+      if(typeof file.arrayBuffer!=='function')throw readerError;
+      console.warn('[MufyCard] FileReader 失败，改用 arrayBuffer',readerError);
+      buffer=await withTimeoutMufy(file.arrayBuffer(),30000,'读取文件超时，请把文件保存到手机本地后再选择');
+    }
+    // 复制到脚本自己的上下文，避免脚本管理器沙盒里跨上下文的 ArrayBuffer 被 JSZip 判为无效。
+    return new Uint8Array(new Uint8Array(buffer)).buffer;
+  }
+  function wardrobeInflateRaw(src,expectedSize){
+    let out=new Uint8Array(Math.max(expectedSize||0,1024)),op=0,ip=0,bitBuf=0,bitCnt=0;
+    const need=n=>{if(op+n<=out.length)return;let size=out.length*2;while(size<op+n)size*=2;const next=new Uint8Array(size);next.set(out.subarray(0,op));out=next;};
+    const bits=n=>{while(bitCnt<n){if(ip>=src.length)throw new Error('压缩数据不完整');bitBuf|=src[ip++]<<bitCnt;bitCnt+=8;}const v=bitBuf&((1<<n)-1);bitBuf>>>=n;bitCnt-=n;return v;};
+    const build=lengths=>{const count=new Uint16Array(16),symbol=new Uint16Array(lengths.length),offs=new Uint16Array(16);for(const l of lengths)count[l]++;count[0]=0;for(let i=1;i<15;i++)offs[i+1]=offs[i]+count[i];lengths.forEach((l,s)=>{if(l)symbol[offs[l]++]=s;});return {count,symbol};};
+    const decode=h=>{let code=0,first=0,index=0;for(let len=1;len<=15;len++){code|=bits(1);const c=h.count[len];if(code-c<first)return h.symbol[index+(code-first)];index+=c;first+=c;first<<=1;code<<=1;}throw new Error('压缩数据无效');};
+    const LB=[3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258],LE=[0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+    const DB=[1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577],DE=[0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+    let fixedL=null,fixedD=null,last=0;
+    while(!last){
+      last=bits(1);const type=bits(2);
+      if(type===0){bitBuf=0;bitCnt=0;if(ip+4>src.length)throw new Error('压缩数据不完整');const len=src[ip]|(src[ip+1]<<8);ip+=4;if(ip+len>src.length)throw new Error('压缩数据不完整');need(len);out.set(src.subarray(ip,ip+len),op);op+=len;ip+=len;continue;}
+      if(type===3)throw new Error('压缩数据无效');
+      let hl,hd;
+      if(type===1){if(!fixedL){const l=new Array(288);for(let i=0;i<288;i++)l[i]=i<144?8:i<256?9:i<280?7:8;fixedL=build(l);fixedD=build(new Array(30).fill(5));}hl=fixedL;hd=fixedD;}
+      else{
+        const nlen=bits(5)+257,ndist=bits(5)+1,ncode=bits(4)+4,order=[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15],cl=new Array(19).fill(0);
+        for(let i=0;i<ncode;i++)cl[order[i]]=bits(3);
+        const hc=build(cl),lengths=new Array(nlen+ndist).fill(0);
+        for(let i=0;i<nlen+ndist;){const s=decode(hc);if(s<16){lengths[i++]=s;continue;}let prev=0,rep;if(s===16){if(!i)throw new Error('压缩数据无效');prev=lengths[i-1];rep=3+bits(2);}else if(s===17)rep=3+bits(3);else rep=11+bits(7);if(i+rep>nlen+ndist)throw new Error('压缩数据无效');while(rep--)lengths[i++]=prev;}
+        hl=build(lengths.slice(0,nlen));hd=build(lengths.slice(nlen));
+      }
+      for(;;){
+        const s=decode(hl);
+        if(s<256){need(1);out[op++]=s;continue;}
+        if(s===256)break;
+        if(s>285)throw new Error('压缩数据无效');
+        const len=LB[s-257]+bits(LE[s-257]),ds=decode(hd);
+        if(ds>29)throw new Error('压缩数据无效');
+        const dist=DB[ds]+bits(DE[ds]);
+        if(dist>op)throw new Error('压缩数据无效');
+        need(len);for(let i=0;i<len;i++,op++)out[op]=out[op-dist];
+      }
+    }
+    return out.subarray(0,op);
+  }
+  function wardrobeReadZipDirectory(bytes){
+    const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    let eocd=-1;
+    for(let i=bytes.length-22;i>=0&&i>=bytes.length-65557;i--){if(view.getUint32(i,true)===0x06054b50){eocd=i;break;}}
+    if(eocd<0)throw new Error('找不到 ZIP 目录');
+    const total=view.getUint16(eocd+10,true);let p=view.getUint32(eocd+16,true);
+    const entries=new Map(),decoder=new TextDecoder('utf-8');
+    for(let n=0;n<total;n++){
+      if(view.getUint32(p,true)!==0x02014b50)throw new Error('ZIP 目录损坏');
+      const method=view.getUint16(p+10,true),csize=view.getUint32(p+20,true),usize=view.getUint32(p+24,true),nameLen=view.getUint16(p+28,true),extra=view.getUint16(p+30,true),comment=view.getUint16(p+32,true),local=view.getUint32(p+42,true);
+      entries.set(decoder.decode(bytes.subarray(p+46,p+46+nameLen)),{method,csize,usize,local});
+      p+=46+nameLen+extra+comment;
+    }
+    return entries;
+  }
+  // 优先走 JSZip（保持苹果 Safari、Via 原有路径）；JSZip 加载失败、报错或卡住时，换内置解压继续。
+  async function openWardrobeZip(buffer){
+    const bytes=new Uint8Array(buffer);
+    let directory=null,jszip=null,jszipBroken=false;
+    try{directory=wardrobeReadZipDirectory(bytes);}catch(e){console.warn('[MufyCard] 内置 ZIP 目录读取失败',e);}
+    try{await withTimeoutMufy(ensureWardrobeJSZip(),8000,'JSZip 加载超时');jszip=await withTimeoutMufy(JSZip.loadAsync(bytes),15000,'JSZip 打开超时');}
+    catch(e){console.warn('[MufyCard] JSZip 不可用，改用内置解压',e);}
+    if(!jszip&&!directory)throw new Error('文件不是有效的 DOCX/ZIP 文档');
+    const readBuiltin=(name,type)=>{
+      const e=directory.get(name);
+      const start=e.local+30+new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint16(e.local+26,true)+new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint16(e.local+28,true);
+      const raw=bytes.subarray(start,start+e.csize);
+      if(e.method!==0&&e.method!==8)throw new Error('不支持的压缩方式');
+      const data=e.method===8?wardrobeInflateRaw(raw,e.usize):raw;
+      return type==='string'?new TextDecoder('utf-8').decode(data):data;
+    };
+    const names=new Set(directory?[...directory.keys()]:Object.keys(jszip.files));
+    const file=name=>names.has(name)?{name,dir:/\/$/.test(name),async:async type=>{
+      if(jszip&&!jszipBroken&&jszip.file(name)){
+        try{return await withTimeoutMufy(jszip.file(name).async(type),15000,'JSZip 解压超时');}
+        catch(e){if(!directory)throw e;console.warn('[MufyCard] JSZip 解压失败，改用内置解压',e);jszipBroken=true;}
+      }
+      if(!directory)throw new Error('文件解压失败');
+      return readBuiltin(name,type);
+    }}:null;
+    return {file,names:[...names]};
+  }
+  async function importWardrobeFile(directFile){
+    // 接受所有文件，由内容特征决定解析方式；不要只依赖扩展名/MIME（移动端文件提供器经常不给 MIME）。
+    const handle=async file=>{
       try{
-        const result=await parseWardrobeImportFile(file);
+        const sizeMb=(Number(file.size)||0)/1048576;
+        setWardrobeImportStatus(`① 已收到「${file.name||'文件'}」（${sizeMb.toFixed(1)} MB），正在读取…`);
+        const result=await parseWardrobeImportFile(file,msg=>setWardrobeImportStatus(msg));
+        setWardrobeImportStatus('');
         const parsed=result.items||[];
         const backup=result.backup||null;
         const total=backup?(['user','char'].reduce((n,t)=>n+(backup[t]?.items?.length||0),0)):parsed.length;
         const hasBackupCategories=!!backup&&(['user','char'].some(t=>backup[t].categories.length>0));
         if(!total&&!hasBackupCategories)throw new Error('没有识别到有效的衣服条目或衣柜备份内容');
         const summary=backup?`User：${backup.user.items.length} 件，Char：${backup.char.items.length} 件`:`当前 ${wardrobeType==='user'?'User':'Char'} 衣柜：${parsed.length} 件`;
+        panel.hidden=false;
         const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
         overlay.innerHTML=`<section class="wardrobe-detail" style="display:flex;flex-direction:column;max-height:90%;min-height:0"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex:0 0 auto"><strong>导入预览（${escapeHtml(file.name||'所选文件')}）</strong><button type="button" data-close aria-label="关闭预览">×</button></div><div style="display:flex;align-items:center;gap:8px;justify-content:space-between;margin:8px 0;flex:0 0 auto"><p style="color:#bdbdca;font-size:12px;line-height:1.4;margin:0;flex:1">${escapeHtml(summary)}。导入会合并内容，不会清空现有衣柜。</p><button type="button" data-import style="flex:0 0 auto;white-space:nowrap">确认导入</button></div><div style="display:grid;gap:8px;max-height:60vh;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain">${backup?['user','char'].map(t=>`<div style="padding:8px;border-bottom:1px solid #484454"><strong>${t==='user'?'User 衣柜':'Char 衣柜'}</strong><div style="font-size:12px;color:#bdbdca;margin-top:4px">分类 ${backup[t].categories.length} 个 · 预设 ${backup[t].items.length} 件</div>${backup[t].items.slice(0,8).map(x=>`<div style="font-size:12px;padding:4px 0;overflow-wrap:anywhere">${escapeHtml(x.description.slice(0,180))}</div>`).join('')}</div>`).join('') : parsed.slice(0,40).map(x=>`<div style="display:grid;grid-template-columns:80px minmax(0,1fr);gap:8px;border-bottom:1px solid #484454;padding:6px 0">${x.image?`<img src="${x.image}" style="width:80px;height:85px;object-fit:cover;object-position:center 42%;border-radius:6px">`:'<div style="color:#aaa">无图片</div>'}<div style="font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(x.description.slice(0,600))}</div></div>`).join('')}${!backup&&parsed.length>40?`<div style="font-size:12px;color:#aaa">另有 ${parsed.length-40} 件未在预览中展开</div>`:''}</div></section>`;
         panel.querySelector('#wardrobe-page').appendChild(overlay);
         overlay.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>overlay.remove());
         overlay.querySelector('[data-import]').onclick=async()=>{
           if(backup){
-            for(const type of ['user','char']){
-              const src=backup[type],dest=wardrobeData[type];
-              dest.categories=[...new Set([...dest.categories,...src.categories])];
-              for(const item of src.items)dest.items.unshift({...item,id:'w'+Date.now()+Math.random().toString(16).slice(2),categories:Array.isArray(item.categories)?item.categories:(item.category?[item.category]:[]),image:String(item.image||'')});
-            }
+            mergeWardrobeBackup(backup);
           }else{
             const group=wardrobeData[wardrobeType];
-            for(const x of parsed)group.items.unshift({id:'w'+Date.now()+Math.random().toString(16).slice(2),description:x.description,categories:Array.isArray(x.categories)?x.categories:[],image:x.image||''});
+            const importedCats=[...new Set(parsed.flatMap(x=>Array.isArray(x.categories)?x.categories:[]).map(c=>String(c||'').trim()).filter(Boolean))];
+            group.categories=[...new Set([...group.categories,...importedCats])];
+            for(const x of [...parsed].reverse())group.items.unshift({id:'w'+Date.now()+Math.random().toString(16).slice(2),description:x.description,categories:Array.isArray(x.categories)?x.categories:[],image:x.image||''});
           }
+          const importBtn=overlay.querySelector('[data-import]');importBtn.disabled=true;importBtn.textContent='保存中…';
           if(await saveWardrobe()){overlay.remove();wardrobeCategory='全部';wardrobeMultiSelect=false;wardrobeSelectedIds.clear();renderWardrobe();showToast(`已导入 ${total} 件衣服。`,'ok');}
+          else{importBtn.disabled=false;importBtn.textContent='确认导入';}
         };
-      }catch(e){console.error('[MufyCard] 衣柜导入失败',e);showToast('导入失败：'+(e&&e.message?e.message:'文件内容无法识别'),'err');}
-      finally{cleanup();}
-    },{once:true});
-    input.addEventListener('cancel',cleanup,{once:true});
-    (document.body||document.documentElement).appendChild(input);
-    try{input.click();}catch(e){console.warn('[MufyCard] 文件选择器启动失败',e);showToast('无法打开文件选择器，请重试。','err');cleanup();}
+      }catch(e){console.error('[MufyCard] 衣柜导入失败',e);panel.hidden=false;setWardrobeImportStatus('导入失败：'+(e&&e.message?e.message:'文件内容无法识别'),'err');showToast('导入失败：'+(e&&e.message?e.message:'文件内容无法识别'),'err');}
+    };
+    if(directFile)return handle(directFile);
+    pickFileRobust('',handle);
+  }
+  // 合并衣柜备份：重复导入同一份文件时，不会把相同的衣服再加一遍。
+  function mergeWardrobeBackup(backup){
+    let added=0,skipped=0;
+    for(const type of ['user','char']){
+      const src=backup[type],dest=wardrobeData[type];
+      dest.categories=[...new Set([...dest.categories,...src.categories])];
+      const seen=new Set(dest.items.map(i=>i.description+'\n'+(i.image||'')));
+      for(const item of src.items){
+        const key=item.description+'\n'+(item.image||'');
+        if(seen.has(key)){skipped++;continue;}
+        seen.add(key);added++;
+        dest.items.unshift({...item,id:'w'+Date.now()+Math.random().toString(16).slice(2),categories:Array.isArray(item.categories)?item.categories:(item.category?[item.category]:[]),image:String(item.image||'')});
+      }
+    }
+    return {added,skipped};
+  }
+  // ================= 4.2.6：衣柜导出为 Word（与导入模板同一格式） =================
+  // 自带极简 ZIP 写入器（不压缩，图片本身已是 JPEG），不依赖 JSZip/网络，安卓上也能导出。
+  const WARDROBE_CRC_TABLE=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+  function wardrobeCrc32(bytes){let c=0xFFFFFFFF;for(let i=0;i<bytes.length;i++)c=WARDROBE_CRC_TABLE[(c^bytes[i])&0xFF]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+  function buildStoredZip(files){
+    const enc=new TextEncoder(),parts=[],central=[];let offset=0;
+    const d=new Date(),dosTime=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),dosDate=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
+    for(const f of files){
+      const name=enc.encode(f.name),data=typeof f.data==='string'?enc.encode(f.data):f.data,crc=wardrobeCrc32(data);
+      const h=new DataView(new ArrayBuffer(30));
+      h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(8,0,true);h.setUint16(10,dosTime,true);h.setUint16(12,dosDate,true);
+      h.setUint32(14,crc,true);h.setUint32(18,data.length,true);h.setUint32(22,data.length,true);h.setUint16(26,name.length,true);h.setUint16(28,0,true);
+      parts.push(new Uint8Array(h.buffer),name,data);
+      const c=new DataView(new ArrayBuffer(46));
+      c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(10,0,true);c.setUint16(12,dosTime,true);c.setUint16(14,dosDate,true);
+      c.setUint32(16,crc,true);c.setUint32(20,data.length,true);c.setUint32(24,data.length,true);c.setUint16(28,name.length,true);c.setUint32(42,offset,true);
+      central.push(new Uint8Array(c.buffer),name);
+      offset+=30+name.length+data.length;
+    }
+    const cdSize=central.reduce((n,x)=>n+x.length,0),e=new DataView(new ArrayBuffer(22));
+    e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cdSize,true);e.setUint32(16,offset,true);
+    return new Blob([...parts,...central,new Uint8Array(e.buffer)],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+  }
+  function wordXmlEscape(v){return String(v??'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+  async function wardrobeImageForWord(src){
+    // 返回 {bytes, ext, width, height}；非 JPEG/PNG/GIF 的图片转成 JPEG，保证 Word 能打开。
+    if(!/^data:image\//i.test(String(src||'')))return null;
+    const m=String(src).match(/^data:(image\/[a-z0-9.+-]+)(;base64)?,(.*)$/i);if(!m)return null;
+    let mime=m[1].toLowerCase(),bytes;
+    try{if(m[2]){const bin=atob(m[3]);bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);}else bytes=new TextEncoder().encode(decodeURIComponent(m[3]));}catch(_){return null;}
+    let img=null;try{img=await withTimeoutMufy(loadImageFromUrl(src),15000,'图片解码超时');}catch(_){}
+    let width=img?.naturalWidth||600,height=img?.naturalHeight||800;
+    let ext=({'image/jpeg':'jpeg','image/jpg':'jpeg','image/png':'png','image/gif':'gif'})[mime];
+    if(!ext){
+      if(!img)return null;
+      const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);ctx.drawImage(img,0,0);
+      const out=canvas.toDataURL('image/jpeg',0.9);canvas.width=canvas.height=0;const bin=atob(out.split(',')[1]);bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);ext='jpeg';
+    }
+    return {bytes,ext,width,height};
+  }
+  async function exportWardrobeDocx(type){
+    try{await wardrobeStorageReady;}catch(_){}
+    const group=wardrobeData[type];const label=type==='user'?'User':'Char';
+    if(!group||!group.items.length){showToast(`${label} 衣柜还没有衣服可以导出。`,'err');return;}
+    const items=[...group.items]; // 按衣柜里看到的顺序编号，从 1 开始
+    const para=t=>`<w:p><w:r><w:t xml:space="preserve">${wordXmlEscape(t)}</w:t></w:r></w:p>`;
+    const body=[],media=[],rels=[];let warned=0;
+    if(wardrobeView==='wardrobe')setWardrobeImportStatus(`正在生成 ${label} 衣柜 Word 文件…`);
+    for(let i=0;i<items.length;i++){
+      const it=items[i];
+      if(wardrobeView==='wardrobe'&&i%5===0)setWardrobeImportStatus(`正在生成 Word：${i+1}/${items.length}…`);
+      body.push(para(`编号${i+1}：`),para('描述：'));
+      for(const line of String(it.description||'').split(/\r?\n/))body.push(para(line));
+      const cats=(Array.isArray(it.categories)?it.categories:(it.category?[it.category]:[])).filter(Boolean);
+      if(cats.length)body.push(para(`分类：${cats.join('、')}`));
+      const pic=it.image?await wardrobeImageForWord(it.image):null;
+      if(pic){
+        const n=media.length+1,rid=`rIdImg${n}`,file=`image${n}.${pic.ext}`;
+        media.push({name:`word/media/${file}`,data:pic.bytes});
+        rels.push(`<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${file}"/>`);
+        const maxW=2743200,cx=maxW,cy=Math.round(maxW*pic.height/Math.max(1,pic.width));
+        body.push(para('图片：'));
+        body.push(`<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="图片 ${n}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${n}" name="${file}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`);
+      }else if(/^https?:\/\//i.test(String(it.image||''))){body.push(para(`图片：${it.image}`));}
+      else{if(it.image)warned++;body.push(para('图片：'));}
+      body.push('<w:p/>');
+    }
+    const doc=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>${body.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="851" w:footer="992" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+    const files=[
+      {name:'[Content_Types].xml',data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`},
+      {name:'_rels/.rels',data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`},
+      {name:'word/document.xml',data:doc},
+      {name:'word/_rels/document.xml.rels',data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join('')}</Relationships>`},
+      ...media
+    ];
+    const blob=buildStoredZip(files);
+    downloadBlobFile(`MufyCard_${label}衣柜_${new Date().toISOString().slice(0,10)}.docx`,blob);
+    if(wardrobeView==='wardrobe')setWardrobeImportStatus('');
+    showToast(`已导出 ${label} 衣柜 ${items.length} 件（Word，${(blob.size/1048576).toFixed(1)} MB）${warned?`；${warned} 张图片格式无法写入`:''}。可直接用「导入衣柜」导回。`,'ok');
   }
   let wardrobeJSZipLoadPromise=null;
   async function ensureWardrobeJSZip(){
@@ -2457,43 +3332,7 @@
     }
     return wardrobeJSZipLoadPromise;
   }
-  async function parseDocxWardrobe(file){
-    // Use JSZip rather than native DecompressionStream: Safari/iOS can throw
-    // "Invalid type should be ArrayBuffer" when processing raw-deflate DOCX entries.
-    if(!file) throw new Error('没有读取到所选文件');
-    const fileName=String(file.name||'');
-    const fileType=String(file.type||'').toLowerCase();
-    if(typeof JSZip==='undefined') await ensureWardrobeJSZip();
-    if(typeof JSZip==='undefined') throw new Error('DOCX 解析组件未加载；请检查网络连接后重试');
-    if(file.size===0) throw new Error('所选文件为空，请重新选择 Word 文档');
-    let zip;
-    try {
-      // Android 文件提供器对 File.arrayBuffer() 的支持并不完全一致：优先用 FileReader，
-      // 失败时再回退到 Blob.arrayBuffer；两条路径都交给 JSZip 处理，不改变 Safari/Via 的解析方式。
-      let buffer;
-      try {
-        buffer=await new Promise((resolve,reject)=>{
-          if(typeof FileReader==='undefined'){reject(new Error('当前浏览器不支持文件读取'));return;}
-          const reader=new FileReader();
-          reader.onload=()=>resolve(reader.result);
-          reader.onerror=()=>reject(reader.error||new Error('FileReader 读取失败'));
-          reader.onabort=()=>reject(new Error('文件读取已取消'));
-          reader.readAsArrayBuffer(file);
-        });
-      } catch(readerError) {
-        if(typeof file.arrayBuffer!=='function') throw readerError;
-        buffer=await file.arrayBuffer();
-      }
-      if(buffer instanceof Uint8Array) buffer=buffer.buffer.slice(buffer.byteOffset,buffer.byteOffset+buffer.byteLength);
-      if(!(buffer instanceof ArrayBuffer)) throw new Error('浏览器没有返回有效的文件数据');
-      const signature=new Uint8Array(buffer,0,Math.min(4,buffer.byteLength));
-      const looksLikeZip=signature.length>=4&&signature[0]===0x50&&signature[1]===0x4b&&([0x03,0x05,0x07].includes(signature[2]));
-      const acceptedMime=['application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/octet-stream','application/zip','application/x-zip-compressed',''].includes(fileType);
-      if(!/\.docx$/i.test(fileName)&&!acceptedMime&&!looksLikeZip) throw new Error('请选择 .docx 格式的 Word 文件');
-      if(!looksLikeZip) throw new Error('所选文件不是有效的 DOCX/ZIP 文档，请重新从文件管理器选择 .docx 文件');
-      zip = await JSZip.loadAsync(buffer);
-    }
-    catch(e) { throw new Error('DOCX 文件读取或解压失败：'+(e&&e.message||'文件可能已损坏')); }
+  async function parseDocxWardrobe(zip,progress=()=>{}){
     const docEntry=zip.file('word/document.xml');
     if(!docEntry) throw new Error('文件中缺少 word/document.xml，不是有效的 DOCX 文件');
     const xmlText = await docEntry.async('string');
@@ -2508,7 +3347,7 @@
         if(id&&target) rels.set(id,target);
       });
     }
-    const imageCache=new Map();
+    const imageCache=new Map();let imageCount=0;
     async function imageForRid(rid){
       if(!rid) return '';
       const target=rels.get(rid); if(!target) return '';
@@ -2519,11 +3358,10 @@
       if(imageCache.has(path)) return imageCache.get(path);
       const entry=zip.file(path); if(!entry) return '';
       const bytes=new Uint8Array(await entry.async('uint8array'));
-      let binary='';
-      for(let i=0;i<bytes.length;i+=0x8000) binary+=String.fromCharCode(...bytes.subarray(i,Math.min(i+0x8000,bytes.length)));
       const ext=(path.split('.').pop()||'png').toLowerCase();
       const mime=({jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',bmp:'image/bmp',tif:'image/tiff',tiff:'image/tiff'})[ext]||'application/octet-stream';
-      const result=`data:${mime};base64,${btoa(binary)}`; imageCache.set(path,result); return result;
+      imageCount++;progress(`③ 正在压缩第 ${imageCount} 张图片（长边 ${WARDROBE_IMAGE_MAX_SIDE}px）…`);
+      const result=await compressWardrobeImageBytes(bytes,mime); imageCache.set(path,result); return result;
     }
     const WNS='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
     const RNS='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -2532,13 +3370,22 @@
     const getText=p=>[...p.getElementsByTagNameNS(WNS,'t')].map(t=>t.textContent||'').join('');
     const getRids=p=>[...p.getElementsByTagName('*')].map(el=>el.getAttributeNS(RNS,'embed')||el.getAttribute('r:embed')).filter(Boolean);
     const flush=()=>{if(current&&(current.description.trim()||current.image))items.push(current);};
+    progress(`② 已解压，正在识别 ${paragraphs.length} 个段落…`);
     for(const para of paragraphs){
-      const txt=getText(para).trim(); const rids=[...new Set(getRids(para))];
+      // 4.2.6：「描述：」「图片：」与正文写在同一行时，只去掉标签、保留正文；行尾多出的「图片：」也去掉。
+      const rawTxt=getText(para).trim(); const rids=[...new Set(getRids(para))];
+      const labelOnly=/^(?:(?:描述|图片)\s*[:：]\s*)+$/.test(rawTxt);
+      // 导出的 Word 里有「分类：a、b」与「图片：https://…」行，重新导入时还原分类与网络图片。
+      const catLine=rawTxt.match(/^分类\s*[:：]\s*(.*)$/);
+      if(catLine){if(!current)current={description:'',image:''};current.categories=catLine[1].split(/[、,，|/]/).map(x=>x.trim()).filter(Boolean);continue;}
+      const urlLine=rawTxt.match(/^图片(?:链接)?\s*[:：]\s*(https?:\/\/\S+)$/);
+      if(urlLine&&!rids.length){if(!current)current={description:'',image:''};if(!current.image)current.image=urlLine[1];continue;}
+      const txt=labelOnly?rawTxt:rawTxt.replace(/^(?:(?:描述|图片)\s*[:：]\s*)+/,'').replace(/\s*图片\s*[:：]\s*$/,'').trim();
       const numberMatch=txt.match(/^(?:编号\s*)?(\d+)\s*[:：.、．)）]?\s*$/) || txt.match(/^编号\s*(\d+)\s*[:：]?\s*$/);
       if(numberMatch){flush();current={description:'',image:''};continue;}
       const fullNumber=txt.match(/^编号\s*\d+\s*[:：]?\s*(.*)$/);
       if(fullNumber){flush();current={description:fullNumber[1]||'',image:''};}
-      else if(/^描述\s*[:：]?\s*$/.test(txt)||/^图片\s*[:：]?\s*$/.test(txt)){
+      else if(labelOnly||!txt||/^描述\s*[:：]?\s*$/.test(txt)||/^图片\s*[:：]?\s*$/.test(txt)){
         // Label-only paragraphs are structural markers, not garment text.
       } else {
         if(!current&&(txt||rids.length))current={description:'',image:''};
@@ -2547,7 +3394,7 @@
       if(current&&rids.length&&!current.image){for(const rid of rids){const data=await imageForRid(rid);if(data){current.image=data;break;}}}
     }
     flush();
-    return items.filter(x=>x.description.trim()).map(x=>({description:x.description.trim(),image:x.image||''}));
+    return items.filter(x=>x.description.trim()).map(x=>({description:x.description.trim(),image:x.image||'',categories:Array.isArray(x.categories)?x.categories:[]}));
   }
 
   async function ensureWardrobePdfJs(){
@@ -2655,19 +3502,20 @@
       return {description,image:/^(?:https?:\/\/|data:image\/)/i.test(image)?image:'',categories:category?category.split(/[|，,、]/).map(x=>x.trim()).filter(Boolean):[]};
     }).filter(x=>x.description);
   }
-  async function parseWardrobeImportFile(file){
-    if(!file||!file.size)throw new Error('文件为空');
-    const buffer=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error||new Error('文件读取失败'));r.readAsArrayBuffer(file);});
+  async function parseWardrobeImportFile(file,progress=()=>{}){
+    if(!file||!file.size)throw new Error('文件为空（如果是网盘/微信里的文件，请先保存到手机本地再选）');
+    const buffer=await readFileBufferRobust(file);
     const bytes=new Uint8Array(buffer),head=String.fromCharCode(...bytes.slice(0,Math.min(8,bytes.length)));
     const decode=()=>new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/,'');
     const isZip=bytes.length>=4&&bytes[0]===0x50&&bytes[1]===0x4b&&[0x03,0x05,0x07].includes(bytes[2]);
     const isPdf=head.startsWith('%PDF-');
     if(bytes.length>=8&&head.startsWith('\u00d0\u00cf\u0011\u00e0'))throw new Error('检测到旧版 .doc 二进制 Word 文件；请另存为 .docx 或 PDF 后导入');
     if(isZip){
-      await ensureWardrobeJSZip();const zip=await JSZip.loadAsync(buffer);
-      const doc=zip.file('word/document.xml');if(doc)return {items:await parseDocxWardrobe(file)};
+      progress('② 正在解压 Word 文件…');
+      const zip=await openWardrobeZip(buffer);
+      const doc=zip.file('word/document.xml');if(doc)return {items:await parseDocxWardrobe(zip,progress)};
       const odt=zip.file('content.xml');if(odt){const xml=new DOMParser().parseFromString(await odt.async('string'),'application/xml');const paragraphs=[...xml.getElementsByTagName('*')].filter(e=>['p','h'].includes(e.localName));const txt=paragraphs.map(e=>e.textContent||'').join('\n');return {items:parseWardrobePlainText(txt)};}
-      const jsonFiles=Object.values(zip.files).filter(x=>!x.dir&&/\.json$/i.test(x.name));
+      const jsonFiles=zip.names.filter(x=>!/\/$/.test(x)&&/\.json$/i.test(x)).map(x=>zip.file(x));
       for(const entry of jsonFiles){try{const obj=JSON.parse(await entry.async('string'));const backup=normalizeImportedWardrobeBackup(obj);if(backup)return {backup};const items=parseWardrobeJsonItems(obj);if(items.length)return {items};}catch(_){}}
       throw new Error('这是 ZIP 文件，但其中没有可识别的 DOCX、ODT 或衣柜 JSON 内容');
     }
@@ -2749,7 +3597,7 @@
     const savedWindowScrollX=W.scrollX||0;
     const savedWindowScrollY=W.scrollY||0;
     const current=musicTracks[musicIndex];
-    page.innerHTML=`<div class="wardrobe-head music-player-page"><button id="music-back" type="button">← 返回</button><strong>♫ 音乐播放器</strong><span aria-hidden="true"></span></div><div class="music-player-page" style="padding:8px;overflow:hidden;min-height:0;flex:1;text-align:center"><div id="music-visual-pages" style="position:relative;width:100%;min-height:min(54vw,230px);height:min(42vh,360px);margin:8px auto 16px;perspective:1100px;transform-style:preserve-3d"><div id="music-page-flipper" style="position:absolute;inset:0;transform-style:preserve-3d;transform:rotateY(0deg);transition:transform .72s cubic-bezier(.22,.72,.22,1)"><div id="music-vinyl" class="music-page-face music-vinyl-face" style="width:min(54vw,210px);height:min(54vw,210px);margin:0 auto;border-radius:50%;background:transparent;display:flex;align-items:center;justify-content:center;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotateY(0deg);backface-visibility:hidden;z-index:2"><div id="music-vinyl-disc" style="width:100%;height:100%;border-radius:50%;background:radial-gradient(circle at 34% 27%,#1b1724 0%,#121019 35%,#0d0b13 68%,#09080e 86%,#191324 94%,#0d0b12 100%);display:flex;align-items:center;justify-content:center;box-shadow:0 5px 24px #0008;position:relative;overflow:hidden;animation:${!wardrobeAudio?.paused?'music-spin 4s linear infinite':'none'}"><div id="music-cover-center" aria-hidden="true" style="width:35%;height:35%;border-radius:50%;background:radial-gradient(circle at 32% 28%,#b6a0ed 0%,#8b73cb 42%,#5a467f 78%,#34283f 100%);border:2px solid #282231;box-shadow:inset 0 1px 3px #ffffff24,0 1px 4px #0007;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font-size:13px;position:relative;z-index:1">♫</div><div id="music-cover-art" role="button" tabindex="0" aria-label="自定义唱片图片" title="点击自定义图片" style="position:absolute;inset:0;width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;z-index:2;cursor:pointer;overflow:hidden;background:transparent">${(current?.cover||musicCover)?'<img id="music-cover-image" src="'+escapeHtml(current?.cover||musicCover)+'" alt="唱片图片" style="display:block;width:'+musicCoverSize+'%;height:'+musicCoverSize+'%;max-width:none;object-fit:cover;border-radius:50%;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)">':''}</div></div></div><div id="music-lyrics-stage" aria-hidden="true" class="music-page-face music-lyrics-face" style="display:flex;position:absolute;inset:0;width:100%;height:100%;margin:0;color:inherit;padding:8px 4px;box-sizing:border-box;overflow:hidden;backface-visibility:hidden;flex-direction:column;transform:rotateY(180deg);z-index:1"><div id="music-lyrics-title" style="font-size:15px;font-weight:700;text-align:center;padding:2px 8px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div id="music-lyrics-lines" style="width:100%;height:calc(100% - 34px);min-height:0;flex:1;overflow-y:auto;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:15px;text-align:center;scrollbar-width:none"></div></div></div></div><style>#music-visual-pages{transform-style:preserve-3d;perspective:1200px;touch-action:pan-y;user-select:none;-webkit-user-select:none}#music-page-flipper{transform-style:preserve-3d;will-change:transform}#music-vinyl,#music-lyrics-stage{backface-visibility:hidden}#music-vinyl{display:flex!important;opacity:1!important;visibility:visible!important;width:min(54vw,210px)!important;height:auto!important;aspect-ratio:1/1!important;flex:0 0 auto!important}#music-vinyl-disc{width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;aspect-ratio:1/1!important;flex:0 0 auto!important;flex-shrink:0!important}#music-lyrics-stage{display:flex!important;opacity:1!important;visibility:visible!important;background:transparent!important}#music-visual-pages.is-lyrics #music-vinyl{pointer-events:none}#music-visual-pages:not(.is-lyrics) #music-lyrics-stage{pointer-events:none}#music-vinyl #music-vinyl-disc{animation-play-state:${wardrobeAudio?.paused?'paused':'running'}}#music-lyrics-stage{pointer-events:none}#music-visual-pages.is-lyrics #music-lyrics-stage{pointer-events:auto}#music-lyrics-stage #music-lyrics-lines{position:relative}#music-lyrics-stage [data-lyric-line]{display:grid;touch-action:pan-y;user-select:none;-webkit-user-select:none;grid-template-columns:minmax(0,1fr) 42px;align-items:center;gap:8px;width:100%;text-align:left;cursor:pointer}#music-lyrics-stage .lyric-text{min-width:0;text-align:center}#music-lyrics-stage .lyric-time{font-size:10px;color:var(--dim);opacity:.8;text-align:right;font-variant-numeric:tabular-nums}#music-lyrics-stage [data-lyric-line].active .lyric-time{color:var(--fg);opacity:1}#music-lyrics-stage #music-lyrics-title{position:sticky;top:0;z-index:2;background:var(--panel,#17151e)}@keyframes music-spin{to{transform:rotate(360deg)}}#music-progress{appearance:none;-webkit-appearance:none;height:14px;background:transparent;cursor:pointer;display:block;margin:0 auto}#music-progress::-webkit-slider-runnable-track{height:2px;border-radius:999px;background:linear-gradient(to right,#a894e8 0%,#a894e8 var(--music-pct,0%),#514d5b var(--music-pct,0%),#514d5b 100%)}#music-progress::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:#d8cef9;border:0;margin-top:-4px;box-shadow:0 0 0 2px #17151e}#music-progress::-moz-range-track{height:2px;border-radius:999px;background:#514d5b}#music-progress::-moz-range-progress{height:3px;border-radius:999px;background:#a894e8}#music-progress::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:#d8cef9;border:0}#music-prev,#music-next,#music-play{border:0!important;background:transparent!important;box-shadow:none!important;color:#eee9ff!important;font-size:25px;line-height:1;padding:7px 10px!important;min-width:42px;min-height:40px;border-radius:0!important}#music-play{font-size:27px!important}#music-url-row{display:flex;gap:7px;margin:0 0 12px}#music-url-input{flex:1;min-width:0;background:#252331!important;color:#f4f1ff!important;border:1px solid #514965!important;border-radius:8px;padding:10px 9px!important;font-size:12px}#music-url-import{background:#302a48!important;border:1px solid #665a91!important;color:#f2efff!important;border-radius:8px;padding:8px 10px!important;font-size:12px;white-space:nowrap}#music-mode{background:#252331!important;border:1px solid #514965!important;color:#e7defe!important;border-radius:999px!important;padding:7px 14px!important;font-size:12px!important;box-shadow:none!important}.wardrobe-detail-backdrop .wardrobe-detail .detail-actions button{background:#302a48!important;color:#f2efff!important;border:1px solid #665a91!important;box-shadow:none!important}#music-list button[data-edit-track]{background:#302a48!important;color:#f2efff!important;border:1px solid #665a91!important;border-radius:7px!important;padding:6px 10px!important;box-shadow:none!important;font-size:11px!important}#music-list button[data-favorite-track]{background:transparent!important;box-shadow:none!important}#music-list button[data-delete-track]{border:0!important;background:transparent!important;box-shadow:none!important;color:#fff!important;font-size:22px;line-height:1;padding:3px 8px!important;min-width:34px}</style><div id="music-current-title" style="font-size:16px;font-weight:700;overflow-wrap:anywhere">${escapeHtml(current?.title||'尚未选择歌曲')}</div><div id="music-time" style="font-size:11px;color:#aaa;margin:8px 0">00:00 / 00:00</div><input id="music-progress" type="range" min="0" max="1000" value="0" aria-label="播放进度" style="width:100%;accent-color:#a894e8"><div style="display:flex;justify-content:center;align-items:center;gap:10px;margin:12px 0"><button id="music-prev" type="button" aria-label="上一首" title="上一首">‹‹</button><button id="music-play" type="button" aria-label="${wardrobeAudio?.paused?'播放':'暂停'}" title="${wardrobeAudio?.paused?'播放':'暂停'}">${wardrobeAudio?.paused?'▶':'Ⅱ'}</button><button id="music-next" type="button" aria-label="下一首" title="下一首">››</button></div><div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button id="music-mode" type="button">${musicMode==='sequence'?'⇢ 顺序播放':musicMode==='single'?'① 单曲循环':'🔀 随机播放'}</button></div><div id="music-url-row"><input id="music-url-input" type="url" placeholder="粘贴音乐 URL…" aria-label="音乐 URL"><button id="music-url-import" type="button">导入音乐 URL</button></div><div id="music-status" aria-live="polite" style="display:none"></div><div style="text-align:left;border-top:1px solid #484454;padding-top:10px"><div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><strong style="flex:1;min-width:90px">播放列表（${musicTracks.length}）</strong><button id="music-multi-toggle" type="button" style="font-size:11px;padding:5px 8px">${musicMultiSelect?'退出多选':'多选'}</button><button id="music-category-manage" type="button" style="font-size:11px;padding:5px 7px">管理分类</button><button id="music-add-category" type="button" style="font-size:11px;padding:5px 7px" ${musicMultiSelect?'':'disabled title="请先开启多选"'}>批量分类</button>${musicMultiSelect?'<button id="music-select-all" type="button" style="font-size:11px;padding:5px 7px">全选</button><button id="music-bulk-delete" type="button" style="font-size:11px;padding:5px 7px">批量删除</button>':''}</div><div id="music-category-filter" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${['全部','收藏夹',...musicCategories.filter(c=>c!=='收藏夹')].map(c=>`<button type="button" data-music-cat="${escapeHtml(c)}" style="border:1px solid #514965;border-radius:999px;padding:4px 9px;background:${musicActiveCategory===c?'#554574':'#252331'};color:#eee;font-size:11px">${escapeHtml(c)}</button>`).join('')}</div><div id="music-list" style="display:grid;gap:6px;margin-top:8px">${musicTracks.map((t,i)=>({t,i})).filter(({t})=>musicActiveCategory==='全部'||(musicActiveCategory==='收藏夹'?!!t.favorite:(t.categories||[]).includes(musicActiveCategory))).map(({t,i})=>`<div class="music-track-row ${String(t.lyrics||'').trim()?'has-lyrics':''} ${i===musicIndex?'is-playing':''}" data-track-row="${i}" style="padding:0;border:1px solid ${i===musicIndex?'var(--accent,#b86670)':'var(--border)'};border-radius:8px;background:${i===musicIndex?'rgba(184,102,112,.18)':'transparent'};opacity:${i===musicIndex?'1':'.78'}"><div class="music-track-main" style="padding:7px">${musicMultiSelect?`<input type="checkbox" data-music-select="${i}" aria-label="选择歌曲" ${musicSelectedIds.has(String(t.id))?'checked':''}>`:''}<button type="button" data-play-track="${i}" style="flex:1;text-align:left;border:0;background:transparent;min-width:0;overflow-wrap:anywhere;color:#eee">${i===musicIndex?'♫ ':''}${escapeHtml(t.title||'未命名歌曲')}${t.preset?' · 预设':''}${(t.categories||[]).length?`<small style="display:block;color:#aaa">${escapeHtml(t.categories.join(' · '))}</small>`:''}</button><button type="button" data-favorite-track="${i}" aria-label="${t.favorite?'取消收藏':'收藏歌曲'}" title="${t.favorite?'取消收藏':'收藏歌曲'}" style="border:0;background:transparent;color:${t.favorite?'var(--accent,#b86670)':'var(--dim)'};padding:4px 7px;font-size:18px">${t.favorite?'♥':'♡'}</button>${!t.preset?`<button type="button" data-edit-track="${i}" title="编辑歌曲与歌词">编辑</button>`:''}</div></div>`).join('')||'<div style="color:#aaa;font-size:12px">当前分类暂无歌曲。</div>'}</div><div id="music-lyrics-panel" aria-hidden="true" style="display:none"></div></div></div>`;
+    page.innerHTML=`<div class="wardrobe-head music-player-page"><button id="music-back" type="button">← 返回</button><strong>♫ 音乐播放器</strong><span aria-hidden="true"></span></div><div class="music-player-page" style="padding:8px;overflow:hidden;min-height:0;flex:1;text-align:center"><div id="music-visual-pages" style="position:relative;width:100%;min-height:min(54vw,230px);height:min(42vh,360px);margin:8px auto 16px;perspective:1100px;transform-style:preserve-3d"><div id="music-page-flipper" style="position:absolute;inset:0;transform-style:preserve-3d;transform:rotateY(0deg);transition:transform .72s cubic-bezier(.22,.72,.22,1)"><div id="music-vinyl" class="music-page-face music-vinyl-face" style="width:min(54vw,210px);height:min(54vw,210px);margin:0 auto;border-radius:50%;background:transparent;display:flex;align-items:center;justify-content:center;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotateY(0deg);backface-visibility:hidden;z-index:2"><div id="music-vinyl-disc" style="width:100%;height:100%;border-radius:50%;background:radial-gradient(circle at 34% 27%,#1b1724 0%,#121019 35%,#0d0b13 68%,#09080e 86%,#191324 94%,#0d0b12 100%);display:flex;align-items:center;justify-content:center;box-shadow:0 5px 24px #0008;position:relative;overflow:hidden;animation:${!wardrobeAudio?.paused?'music-spin 4s linear infinite':'none'}"><div id="music-cover-center" aria-hidden="true" style="width:35%;height:35%;border-radius:50%;background:radial-gradient(circle at 32% 28%,#b6a0ed 0%,#8b73cb 42%,#5a467f 78%,#34283f 100%);border:2px solid #282231;box-shadow:inset 0 1px 3px #ffffff24,0 1px 4px #0007;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font-size:13px;position:relative;z-index:1">♫</div><div id="music-cover-art" role="button" tabindex="0" aria-label="自定义唱片图片" title="点击自定义图片" style="position:absolute;inset:0;width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;z-index:2;cursor:pointer;overflow:hidden;background:transparent">${(current?.cover||musicCover)?'<img id="music-cover-image" src="'+escapeHtml(current?.cover||musicCover)+'" alt="唱片图片" style="display:block;width:'+musicCoverSize+'%;height:'+musicCoverSize+'%;max-width:none;object-fit:cover;border-radius:50%;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)">':''}</div></div></div><div id="music-lyrics-stage" aria-hidden="true" class="music-page-face music-lyrics-face" style="display:flex;position:absolute;inset:0;width:100%;height:100%;margin:0;color:inherit;padding:8px 4px;box-sizing:border-box;overflow:hidden;backface-visibility:hidden;flex-direction:column;transform:rotateY(180deg);z-index:1"><div id="music-lyrics-title" style="font-size:15px;font-weight:700;text-align:center;padding:2px 8px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div id="music-lyrics-lines" style="width:100%;height:calc(100% - 34px);min-height:0;flex:1;overflow-y:auto;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:15px;text-align:center;scrollbar-width:none"></div></div></div></div><style>#music-visual-pages{transform-style:preserve-3d;perspective:1200px;touch-action:pan-y;user-select:none;-webkit-user-select:none}#music-page-flipper{transform-style:preserve-3d;will-change:transform}#music-vinyl,#music-lyrics-stage{backface-visibility:hidden}#music-vinyl{display:flex!important;opacity:1!important;visibility:visible!important;width:min(54vw,210px)!important;height:min(54vw,210px)!important;min-height:min(54vw,210px)!important;flex:0 0 auto!important}#music-vinyl-disc{width:min(54vw,210px)!important;height:min(54vw,210px)!important;min-width:0!important;min-height:0!important;flex:0 0 auto!important;flex-shrink:0!important}#music-lyrics-stage{display:flex!important;opacity:1!important;visibility:visible!important;background:transparent!important}#music-visual-pages.is-lyrics #music-vinyl{pointer-events:none}#music-visual-pages:not(.is-lyrics) #music-lyrics-stage{pointer-events:none}#music-vinyl #music-vinyl-disc{animation-play-state:${wardrobeAudio?.paused?'paused':'running'}}#music-lyrics-stage{pointer-events:none}#music-visual-pages.is-lyrics #music-lyrics-stage{pointer-events:auto}#music-lyrics-stage #music-lyrics-lines{position:relative}#music-lyrics-stage [data-lyric-line]{display:grid;touch-action:pan-y;user-select:none;-webkit-user-select:none;grid-template-columns:minmax(0,1fr) 42px;align-items:center;gap:8px;width:100%;text-align:left;cursor:pointer}#music-lyrics-stage .lyric-text{min-width:0;text-align:center}#music-lyrics-stage .lyric-time{font-size:10px;color:var(--dim);opacity:.8;text-align:right;font-variant-numeric:tabular-nums}#music-lyrics-stage [data-lyric-line].active .lyric-time{color:var(--fg);opacity:1}#music-lyrics-stage #music-lyrics-title{position:sticky;top:0;z-index:2;background:var(--panel,#17151e)}@keyframes music-spin{to{transform:rotate(360deg)}}#music-progress{appearance:none;-webkit-appearance:none;height:14px;background:transparent;cursor:pointer;display:block;margin:0 auto}#music-progress::-webkit-slider-runnable-track{height:2px;border-radius:999px;background:linear-gradient(to right,#a894e8 0%,#a894e8 var(--music-pct,0%),#514d5b var(--music-pct,0%),#514d5b 100%)}#music-progress::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:#d8cef9;border:0;margin-top:-4px;box-shadow:0 0 0 2px #17151e}#music-progress::-moz-range-track{height:2px;border-radius:999px;background:#514d5b}#music-progress::-moz-range-progress{height:3px;border-radius:999px;background:#a894e8}#music-progress::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:#d8cef9;border:0}#music-prev,#music-next,#music-play{border:0!important;background:transparent!important;box-shadow:none!important;color:#eee9ff!important;font-size:25px;line-height:1;padding:7px 10px!important;min-width:42px;min-height:40px;border-radius:0!important}#music-play{font-size:27px!important}#music-url-row{display:flex;gap:7px;margin:0 0 12px}#music-url-input{flex:1;min-width:0;background:#252331!important;color:#f4f1ff!important;border:1px solid #514965!important;border-radius:8px;padding:10px 9px!important;font-size:12px}#music-url-import{background:#302a48!important;border:1px solid #665a91!important;color:#f2efff!important;border-radius:8px;padding:8px 10px!important;font-size:12px;white-space:nowrap}#music-mode{background:#252331!important;border:1px solid #514965!important;color:#e7defe!important;border-radius:999px!important;padding:7px 14px!important;font-size:12px!important;box-shadow:none!important}.wardrobe-detail-backdrop .wardrobe-detail .detail-actions button{background:#302a48!important;color:#f2efff!important;border:1px solid #665a91!important;box-shadow:none!important}#music-list button[data-edit-track]{background:#302a48!important;color:#f2efff!important;border:1px solid #665a91!important;border-radius:7px!important;padding:6px 10px!important;box-shadow:none!important;font-size:11px!important}#music-list button[data-favorite-track]{background:transparent!important;box-shadow:none!important}#music-list button[data-delete-track]{border:0!important;background:transparent!important;box-shadow:none!important;color:#fff!important;font-size:22px;line-height:1;padding:3px 8px!important;min-width:34px}</style><div id="music-current-title" style="font-size:16px;font-weight:700;overflow-wrap:anywhere">${escapeHtml(current?.title||'尚未选择歌曲')}</div><div id="music-time" style="font-size:11px;color:#aaa;margin:8px 0">00:00 / 00:00</div><input id="music-progress" type="range" min="0" max="1000" value="0" aria-label="播放进度" style="width:100%;accent-color:#a894e8"><div style="display:flex;justify-content:center;align-items:center;gap:10px;margin:12px 0"><button id="music-prev" type="button" aria-label="上一首" title="上一首">‹‹</button><button id="music-play" type="button" aria-label="${wardrobeAudio?.paused?'播放':'暂停'}" title="${wardrobeAudio?.paused?'播放':'暂停'}">${wardrobeAudio?.paused?'▶':'Ⅱ'}</button><button id="music-next" type="button" aria-label="下一首" title="下一首">››</button></div><div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button id="music-mode" type="button">${musicMode==='sequence'?'⇢ 顺序播放':musicMode==='single'?'① 单曲循环':'🔀 随机播放'}</button></div><div id="music-url-row"><input id="music-url-input" type="url" placeholder="粘贴音乐 URL…" aria-label="音乐 URL"><button id="music-url-import" type="button">导入音乐 URL</button></div><div id="music-status" aria-live="polite" style="display:none"></div><div style="text-align:left;border-top:1px solid #484454;padding-top:10px"><div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><strong style="flex:1;min-width:90px">播放列表（${musicTracks.length}）</strong><button id="music-multi-toggle" type="button" style="font-size:11px;padding:5px 8px">${musicMultiSelect?'退出多选':'多选'}</button><button id="music-category-manage" type="button" style="font-size:11px;padding:5px 7px">管理分类</button><button id="music-add-category" type="button" style="font-size:11px;padding:5px 7px" ${musicMultiSelect?'':'disabled title="请先开启多选"'}>批量分类</button>${musicMultiSelect?'<button id="music-select-all" type="button" style="font-size:11px;padding:5px 7px">全选</button><button id="music-bulk-delete" type="button" style="font-size:11px;padding:5px 7px">批量删除</button>':''}</div><div id="music-category-filter" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${['全部','收藏夹',...musicCategories.filter(c=>c!=='收藏夹')].map(c=>`<button type="button" data-music-cat="${escapeHtml(c)}" style="border:1px solid #514965;border-radius:999px;padding:4px 9px;background:${musicActiveCategory===c?'#554574':'#252331'};color:#eee;font-size:11px">${escapeHtml(c)}</button>`).join('')}</div><div id="music-list" style="display:grid;gap:6px;margin-top:8px">${musicTracks.map((t,i)=>({t,i})).filter(({t})=>musicActiveCategory==='全部'||(musicActiveCategory==='收藏夹'?!!t.favorite:(t.categories||[]).includes(musicActiveCategory))).map(({t,i})=>`<div class="music-track-row ${String(t.lyrics||'').trim()?'has-lyrics':''} ${i===musicIndex?'is-playing':''}" data-track-row="${i}" style="padding:0;border:1px solid ${i===musicIndex?'var(--accent,#b86670)':'var(--border)'};border-radius:8px;background:${i===musicIndex?'rgba(184,102,112,.18)':'transparent'};opacity:${i===musicIndex?'1':'.78'}"><div class="music-track-main" style="padding:7px">${musicMultiSelect?`<input type="checkbox" data-music-select="${i}" aria-label="选择歌曲" ${musicSelectedIds.has(String(t.id))?'checked':''}>`:''}<button type="button" data-play-track="${i}" style="flex:1;text-align:left;border:0;background:transparent;min-width:0;overflow-wrap:anywhere;color:#eee">${i===musicIndex?'♫ ':''}${escapeHtml(t.title||'未命名歌曲')}${t.preset?' · 预设':''}${(t.categories||[]).length?`<small style="display:block;color:#aaa">${escapeHtml(t.categories.join(' · '))}</small>`:''}</button><button type="button" data-favorite-track="${i}" aria-label="${t.favorite?'取消收藏':'收藏歌曲'}" title="${t.favorite?'取消收藏':'收藏歌曲'}" style="border:0;background:transparent;color:${t.favorite?'var(--accent,#b86670)':'var(--dim)'};padding:4px 7px;font-size:18px">${t.favorite?'♥':'♡'}</button>${!t.preset?`<button type="button" data-edit-track="${i}" title="编辑歌曲与歌词">编辑</button>`:''}</div></div>`).join('')||'<div style="color:#aaa;font-size:12px">当前分类暂无歌曲。</div>'}</div><div id="music-lyrics-panel" aria-hidden="true" style="display:none"></div></div></div>`;
     // 4.1.16：唱片整页与歌词整页左右并排，拖动时页面位置实时跟随手指。
     try {
       const body=page.querySelector('.music-player-page:not(.wardrobe-head)');
@@ -2871,7 +3719,7 @@
     updateMusicProgress();if(!musicSeekTimer)musicSeekTimer=W.setInterval(updateMusicProgress,500);
     const restoreMusicScroll=()=>{
       if(!page?.isConnected)return;
-      for(const item of scrollSnapshot){let target=item.el?.isConnected?item.el:null;if(!target&&item.id)target=page.querySelector('#'+CSS.escape(item.id));if(!target&&item.cls&&item.tag)target=page.querySelector(item.tag.toLowerCase()+'.'+CSS.escape(item.cls));if(target){target.scrollTop=item.st;target.scrollLeft=item.sl;}}
+      for(const item of scrollSnapshot){let target=item.el?.isConnected?item.el:null;if(!target&&item.id)target=page.querySelector('#'+W.CSS.escape(item.id));if(!target&&item.cls&&item.tag)target=page.querySelector(item.tag.toLowerCase()+'.'+W.CSS.escape(item.cls));if(target){target.scrollTop=item.st;target.scrollLeft=item.sl;}}
       if(W.scrollX!==savedWindowScrollX||W.scrollY!==savedWindowScrollY)W.scrollTo(savedWindowScrollX,savedWindowScrollY);
     };
     // DOM 替换、移动端焦点滚动和布局回流可能分不同帧发生；连续恢复，确保不被后续回流覆盖。
@@ -2951,14 +3799,54 @@
 
   function getPlayableMusicUrl(rawUrl){/* 保留用户提供的原始音频直链及签名参数；QQ 音乐 vkey 可能与协议/重定向绑定，禁止擅自把 http 改成 https。 */return String(rawUrl||'').trim();}
   let lastMusicErrorKey='',lastMusicErrorAt=0;
+  let musicGmBusy=false,musicGmBlobUrl='';
+  function setMusicStatus(text){const status=panel?.querySelector('#music-status');if(status){status.style.display='block';status.textContent=text;}}
+  function tryMusicGmFallback(){
+    const request=typeof GM_xmlhttpRequest==='function'?GM_xmlhttpRequest:(typeof GM!=='undefined'&&typeof GM.xmlHttpRequest==='function'?GM.xmlHttpRequest:null);
+    const raw=String(musicTracks[musicIndex]?.url||'').trim();
+    if(!request||!/^https?:/i.test(raw)||/^blob:/i.test(String(wardrobeAudio?.src||'')))return false;
+    musicGmBusy=true;setMusicStatus('浏览器无法直接播放，正在用备用方式加载…');
+    const stillCurrent=()=>String(musicTracks[musicIndex]?.url||'').trim()===raw;
+    const fail=text=>{musicGmBusy=false;if(!stillCurrent())return;setMusicStatus('歌曲无法播放：'+text+'。');showToast('歌曲播放失败：'+text,'err');};
+    try{request({method:'GET',url:raw,responseType:'blob',timeout:120000,
+      onload:res=>{
+        const code=Number(res.status)||0,body=res.response;
+        if(code<200||code>=300||!body||!(body.size>1024)){musicGmBusy=false;if(!stillCurrent())return;return fail(code>=400&&code<500?`链接返回 HTTP ${code}，已过期或被服务器拒绝，需要重新获取这首歌的链接`:`服务器返回 HTTP ${code||'异常'}，没有拿到音频`);}
+        musicGmBusy=false;if(!stillCurrent())return;
+        const ext=(raw.split('?')[0].split('.').pop()||'').toLowerCase();
+        const blob=/^(audio|video)\//i.test(body.type||'')?body:new Blob([body],{type:ext==='mp3'?'audio/mpeg':ext==='flac'?'audio/flac':ext==='ogg'?'audio/ogg':ext==='wav'?'audio/wav':'audio/mp4'});
+        if(musicGmBlobUrl){try{URL.revokeObjectURL(musicGmBlobUrl);}catch(_){}}
+        musicGmBlobUrl=URL.createObjectURL(blob);wardrobeAudio.src=musicGmBlobUrl;wardrobeAudio.load();
+        Promise.resolve(wardrobeAudio.play()).then(()=>{const s=panel?.querySelector('#music-status');if(s)s.style.display='none';}).catch(e=>{if(e&&e.name==='NotAllowedError')setMusicStatus('歌曲已加载好，请再点一次播放。');else if(!(e&&e.name==='AbortError'))showMusicPlaybackError(e,musicGmBlobUrl);});
+      },
+      onerror:()=>fail('网络请求失败，链接可能已失效，或脚本管理器没有获得访问这个音乐网站的授权'),
+      ontimeout:()=>fail('下载音频超时')
+    });return true;}catch(e){musicGmBusy=false;console.warn('[MufyCard] 备用音频加载失败',e);return false;}
+  }
+  function describeMusicFailure(err,url){
+    const raw=String(url||wardrobeAudio?.currentSrc||wardrobeAudio?.src||'');
+    if(err&&err.name==='NotAllowedError')return '浏览器拦截了这次自动播放，请手动再点一次播放';
+    if(/^blob:/i.test(raw))return '备用方式已下载音频，但浏览器或网站仍不允许播放';
+    const code=wardrobeAudio?.error?.code;
+    if(code===2)return '网络中断，音频没能下载完';
+    if(code===3)return '音频文件解码失败，文件可能损坏';
+    if(/[?&](?:vkey|sign|token|expires?)=/i.test(raw))return '链接打不开，这种带签名的直链有时效，过期后需要重新获取';
+    if(/^http:/i.test(raw)&&location.protocol==='https:')return '这是 http 链接，而网站是 https，手机浏览器通常会拦截，请换 https 直链';
+    return '链接打不开：可能已过期、被防盗链拒绝，或不是浏览器支持的音频直链';
+  }
   function showMusicPlaybackError(err,url){
-    const message=err&&err.message?err.message:'音频加载或播放失败';
+    // 切歌时上一次 play() 被打断属于正常现象，不是播放失败。
+    if(err&&err.name==='AbortError')return;
+    if(musicGmBusy)return;
+    // 4.2.5：浏览器直接播放失败时，用脚本管理器下载一次：既能绕过 http/防盗链限制，也能拿到真实的 HTTP 状态码。
+    if(!(err&&err.name==='NotAllowedError')&&tryMusicGmFallback())return;
+    const message=describeMusicFailure(err,url);
     const key=String(url||wardrobeAudio?.currentSrc||wardrobeAudio?.src||'')+'|'+message;
     const now=Date.now();
     console.warn('[MufyCard] 音乐播放失败：',url||'',err||'');
     const status=panel?.querySelector('#music-status');
-    if(status){status.style.display='block';status.textContent='歌曲无法播放：'+message+'。请检查音频格式、直链响应及浏览器播放支持。';}
-    if(key!==lastMusicErrorKey||now-lastMusicErrorAt>2500){showToast('歌曲播放失败，请检查音频链接或浏览器播放权限。','err');lastMusicErrorKey=key;lastMusicErrorAt=now;}
+    if(status){status.style.display='block';status.textContent='歌曲无法播放：'+message+'。';}
+    if(key!==lastMusicErrorKey||now-lastMusicErrorAt>2500){showToast('歌曲播放失败：'+message,'err');lastMusicErrorKey=key;lastMusicErrorAt=now;}
   }
   function refreshMusicTrackUI(){
     if(wardrobeView!=='music')return;
@@ -3028,6 +3916,8 @@
       }else saveMusicState();
     });
     wardrobeAudio.addEventListener('error',()=>{
+      // 页面打开时预加载上次的歌失败，用户并没有点播放，不弹错误；点播放时会正常提示。
+      if(musicRestorePending){musicRestorePending=false;return;}
       if(wardrobeAudio.error) showMusicPlaybackError(null,wardrobeAudio.currentSrc||wardrobeAudio.src);
     });
     wardrobeAudio.addEventListener('play',()=>{
@@ -3140,7 +4030,7 @@
   function renderActiveTab() {
     if (activeTab === 'roles') renderFilteredRoles();
     else if (activeTab === 'archives') renderArchivePage();
-    else renderMaskPage();
+    else if (activeTab === 'masks') renderMaskPage();
   }
 
   async function refreshRemoteMasks() {
@@ -3205,11 +4095,14 @@
   }
 
   async function importLocalMasksFromFile() {
-    const input = document.createElement('input'); input.type = 'file'; input.accept = '.json,application/json';
-    input.onchange = async () => {
-      const file = input.files?.[0]; if (!file) return;
+    pickFileRobust('.json,application/json', async file => {
+      try { await importLocalMasksFromParsed(JSON.parse(new TextDecoder('utf-8').decode(await readFileBufferRobust(file)).replace(/^\uFEFF/, ''))); }
+      catch (e) { console.error('[MufyCard] 导入本地面具失败', e); showToast(`导入失败：${e?.message || e}`, 'err'); }
+    });
+  }
+  async function importLocalMasksFromParsed(parsed) {
+    {
       try {
-        const parsed = JSON.parse(await file.text());
         const candidates = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.localMasks) ? parsed.localMasks : Array.isArray(parsed?.data?.localMasks) ? parsed.data.localMasks : Array.isArray(parsed?.masks) ? parsed.masks : Array.isArray(parsed?.data?.masks) ? parsed.data.masks : null);
         if (!candidates) throw new Error('没有找到面具数组；请使用 MufyCard 导出的面具 JSON 文件。');
         const signature = item => [item.remark,item.maskName,item.gender,item.description,item.favorite,item.command].map(v=>String(v||'').trim()).join('\u241f');
@@ -3230,8 +4123,7 @@
         localMasks = [...unique.reverse(), ...localMasks];
         if (await saveLocalMasks()) { maskView='local'; expandedMaskId=''; renderMaskPage(); showToast(`已导入 ${unique.length} 个本地面具，重复项已自动跳过。`, 'ok'); }
       } catch (e) { showToast(`面具导入失败：${e?.message || e}`, 'err'); }
-    };
-    input.click();
+    }
   }
 
   function renderMaskPage() {
@@ -3384,7 +4276,7 @@
   async function readWardrobeBackupDB(){try{return await readWardrobeDB();}catch(_){return null;}}
   async function makeFullBackup(){
     await scanCacheWriteQueue.catch(()=>{});
-    const payload={format:BACKUP_SCHEMA,app:'MufyCard',version:'4.1.1',createdAt:new Date().toISOString(),accountScope:ACCOUNT_CACHE_ID,stores:{pageLocalStorage:getPageLocalData(),gm:await getGMData(),indexedDB:{[WARDROBE_DB]:{wardrobe:await readWardrobeBackupDB()}}}};
+    const payload={format:BACKUP_SCHEMA,app:'MufyCard',version:'4.1.1',createdAt:new Date().toISOString(),accountScope:ACCOUNT_CACHE_ID,stores:{pageLocalStorage:getPageLocalData(),gm:await getGMData(),indexedDB:{[WARDROBE_DB]:{wardrobe:await readWardrobeBackupDB()},[LIST_DB]:{[COMMANDS_KEY]:await readListRecord(COMMANDS_KEY).catch(()=>null),[NOTES_KEY]:await readListRecord(NOTES_KEY).catch(()=>null),[CHAT_BG_KEY]:await readListRecord(CHAT_BG_KEY).catch(()=>null)}}}};
     return payload;
   }
   function showBackupChoices(){
@@ -3393,7 +4285,14 @@
     overlay.innerHTML='<section class="wardrobe-detail" style="max-width:360px"><div style="display:flex;justify-content:space-between;align-items:center"><strong>数据备份</strong><button type="button" data-close>×</button></div><div class="detail-actions" style="display:grid;grid-template-columns:1fr 1fr;margin-top:16px"><button type="button" data-export>导出</button><button type="button" data-import>导入</button></div><p style="font-size:11px;color:var(--dim);line-height:1.5;margin:12px 0 0">导出 MufyCard 本地数据；导入会恢复备份中的数据，并覆盖当前同名 MufyCard 数据。建议先导出当前数据留档。</p></section>';
     panel.appendChild(overlay);overlay.querySelector('[data-close]').onclick=()=>overlay.remove();overlay.addEventListener('click',e=>{if(e.target===overlay)overlay.remove();});
     overlay.querySelector('[data-export]').onclick=async()=>{try{showToast('正在整理本地数据…','ok');const data=await makeFullBackup();backupDownload(`MufyCard_Backup_${new Date().toISOString().slice(0,10)}.json`,data);showToast('完整备份已导出。','ok');}catch(e){console.error(e);showToast('备份失败：'+e.message,'err');}};
-    overlay.querySelector('[data-import]').onclick=()=>{const input=document.createElement('input');input.type='file';input.accept='.json,application/json';input.onchange=async()=>{const file=input.files?.[0];if(!file)return;try{const obj=JSON.parse(await file.text());if(obj?.format!==BACKUP_SCHEMA||!obj.stores?.pageLocalStorage||!obj.stores?.gm)throw new Error('不是 MufyCard 完整备份文件（支持 Preview 7/8/9）');if(!confirm('即将恢复备份。备份中的 MufyCard 本地数据会覆盖当前同名数据，其他网站数据不会被修改。建议确认你已另存当前数据。继续吗？'))return;await restoreFullBackup(obj);overlay.remove();showToast('备份恢复完成，请刷新页面。','ok');}catch(e){console.error('[MufyCard] restore failed',e);showToast('导入失败：'+e.message,'err');}};input.click();};
+    attachDirectFilePicker(overlay.querySelector('[data-import]'),async file=>{try{showToast(`已选择「${file.name||'文件'}」，正在读取…`,'ok');const obj=JSON.parse(new TextDecoder('utf-8').decode(await readFileBufferRobust(file)).replace(/^\uFEFF/,''));
+      // 4.2.4：这里同时认识“完整备份”“单独导出的衣柜”“单独导出的面具”三种文件。
+      if(obj?.format===BACKUP_SCHEMA&&obj.stores?.pageLocalStorage&&obj.stores?.gm){if(!confirm('即将恢复备份。备份中的 MufyCard 本地数据会覆盖当前同名数据，其他网站数据不会被修改。建议确认你已另存当前数据。继续吗？'))return;await restoreFullBackup(obj);overlay.remove();showToast('备份恢复完成，请刷新页面。','ok');return;}
+      const wardrobeBackup=normalizeImportedWardrobeBackup(obj);
+      if(wardrobeBackup){await wardrobeStorageReady;if(!confirm(`这是衣柜备份（User ${wardrobeBackup.user.items.length} 件，Char ${wardrobeBackup.char.items.length} 件）。导入会合并到现有衣柜，不会清空。继续吗？`))return;const result=mergeWardrobeBackup(wardrobeBackup);if(await saveWardrobe()){overlay.remove();if(wardrobeView==='wardrobe')renderWardrobe();showToast(`衣柜备份已导入：新增 ${result.added} 件，跳过重复 ${result.skipped} 件。`,'ok');}return;}
+      if(Array.isArray(obj?.localMasks)||Array.isArray(obj?.data?.localMasks)||Array.isArray(obj?.masks)||Array.isArray(obj?.data?.masks)){overlay.remove();await importLocalMasksFromParsed(obj);return;}
+      throw new Error('无法识别这个文件；支持 MufyCard 的完整备份、衣柜备份和面具备份。');
+    }catch(e){console.error('[MufyCard] restore failed',e);showToast('导入失败：'+(e instanceof SyntaxError?'文件不是有效的 JSON':e.message),'err');}});
   }
   async function restoreFullBackup(obj){
     const page=obj.stores.pageLocalStorage||{}, gm=obj.stores.gm||{};
@@ -3407,6 +4306,15 @@
     for(const k of current){if(!(k in gm)){try{if(typeof GM!=='undefined'&&typeof GM.deleteValue==='function')await GM.deleteValue(k);else if(typeof GM_deleteValue==='function')await GM_deleteValue(k);}catch(e){console.warn('Could not remove GM key',k,e);}}}
     for(const [k,v] of Object.entries(gm)){if(typeof GM!=='undefined'&&typeof GM.setValue==='function')await GM.setValue(k,v);else if(typeof GM_setValue==='function')await GM_setValue(k,v);}
     const wardrobe=obj.stores.indexedDB?.[WARDROBE_DB]?.wardrobe;if(wardrobe)await writeWardrobeDB(wardrobe);
+    // 4.2.4：指令库和备忘录以 IndexedDB 为准，恢复时要同步更新，否则刷新后仍显示旧内容。
+    for(const key of [COMMANDS_KEY,NOTES_KEY]){
+      let items=obj.stores.indexedDB?.[LIST_DB]?.[key]?.items;
+      if(!Array.isArray(items)){for(const raw of [page[key],gm[key]]){try{const v=typeof raw==='string'?JSON.parse(raw):raw;if(Array.isArray(v)&&(!items||v.length>items.length))items=v;}catch(_){}}}
+      if(Array.isArray(items))await writeListRecord(key,items);
+    }
+    // 4.3.3：聊天背景（每张卡的背景图）也一起恢复；旧备份里没有这项就保持现状。
+    const bg=obj.stores.indexedDB?.[LIST_DB]?.[CHAT_BG_KEY]?.items;
+    if(bg&&typeof bg==='object'&&!Array.isArray(bg)){await writeListRecord(CHAT_BG_KEY,bg);chatBackgrounds=bg;try{applyChatBackground(true);}catch(_){}}
   }
 
   // ================= 4.1：以角色关系为核心的人设灵感（扩充素材库） =================
@@ -3481,13 +4389,22 @@
   // 趋势榜只读取用户确认过的 POST /api/characters/query 第一页，不自动翻页。
   const TREND_CACHE_KEY = 'mufycard_trending_page1_cache_v1';
   let trendCache = null;
+  let trendRescanning = false;
   const trendSelectedIds = new Set();
   try { const saved = JSON.parse(W.localStorage.getItem(TREND_CACHE_KEY) || 'null'); if (saved && Array.isArray(saved.items)) trendCache = saved; } catch (_) {}
   function renderTrendInline() {
     const items = Array.isArray(trendCache?.items) ? trendCache.items : [];
     listContainer.innerHTML = ''; listContainer.classList.remove('archive-list');
-    if (!items.length) { listContainer.innerHTML = '<div style="text-align:center;color:#aaa6bb;padding:24px 10px;font-size:12px">尚未获取趋势榜数据。开始扫描角色卡时会自动读取趋势榜第一页（16 个角色）。</div>'; return; }
-    const heading=document.createElement('div'); heading.style.cssText='padding:7px 9px;color:var(--dim);font-size:11px;border-bottom:1px solid var(--border)'; heading.textContent=`趋势榜第一页 · ${items.length} 个角色 · 更新于 ${new Date(trendCache.savedAt).toLocaleString()}`; listContainer.appendChild(heading);
+    // 4.2.7：趋势榜单独重新扫描（只读趋势榜，不会重扫角色卡）。
+    const bar=document.createElement('div'); bar.style.cssText='display:flex;align-items:center;gap:8px;padding:7px 9px;border-bottom:1px solid var(--border)';
+    bar.innerHTML=`<button type="button" data-trend-rescan style="flex:0 0 auto;border:1px solid #6558a5;border-radius:7px;background:#3b326c;color:#fff;padding:6px 10px;font-size:12px">${trendRescanning?'正在扫描…':'↻ 重新扫描趋势榜'}</button><span style="flex:1;min-width:0;color:var(--dim);font-size:11px;overflow-wrap:anywhere">${items.length?`第一页 · ${items.length} 个角色 · 更新于 ${escapeHtml(new Date(trendCache.savedAt).toLocaleString())}`:'还没有趋势榜数据'}</span>`;
+    const rescanBtn=bar.querySelector('[data-trend-rescan]'); rescanBtn.disabled=trendRescanning;
+    rescanBtn.onclick=async()=>{ if(trendRescanning)return; trendRescanning=true; rescanBtn.disabled=true; rescanBtn.textContent='正在扫描…';
+      const before=trendCache?.savedAt; try{ await scanTrendFirstPage(true); }finally{ trendRescanning=false; }
+      if(trendCache?.savedAt && trendCache.savedAt!==before) showToast(`趋势榜已更新：${trendCache.items.length} 个角色。`,'ok'); else showToast('趋势榜扫描失败，请稍后再试。','err');
+      if(activeRoleFilter==='trending') renderTrendInline(); };
+    listContainer.appendChild(bar);
+    if (!items.length) { const empty=document.createElement('div'); empty.style.cssText='text-align:center;color:#aaa6bb;padding:24px 10px;font-size:12px'; empty.textContent='点上面的「重新扫描趋势榜」读取趋势榜第一页（16 个角色）。'; listContainer.appendChild(empty); return; }
     items.forEach((item,index)=>{ const holder=document.createElement('div'); holder.innerHTML=renderTrendCard(item,index); listContainer.appendChild(holder.firstElementChild); });
     bindTrendCardActions(listContainer);
     updateSelectVisibleButtonLabel(); updateRoleBulkButtonState();
@@ -3525,7 +4442,9 @@
         hasChatHistory: false,
         maskId: null,
         maskName: '无面具',
-        linkStatus: 'unknown',
+        // 趋势榜是网站实时返回的公开卡，链接一定有效；详情（面具等）留到下次扫描补齐。
+        linkStatus: 'active',
+        _detailScanned: false,
         _fromTrend: true
       };
       scannedRoles.push(role);
@@ -3716,17 +4635,839 @@
     }
   }
 
+  // ================= 4.2.7：角色存档单独扫描 + 聊天记录实时搜索（接口：/api/dialogs/query） =================
+  // 每条消息：{ dialogsId, content:[{type:'text', text}], createdTime, sessionId, characterId, role:'user'|'assistant' }
+  const ROUNDS_KEY = `mufycard_rounds_v1_${ACCOUNT_CACHE_ID}`, ARCHIVE_ROLES_KEY = `mufycard_archive_roles_v1_${ACCOUNT_CACHE_ID}`, ROUNDS_SORT_KEY = 'mufycard_rounds_sort_v1', ROLE_SORT_KEY = 'mufycard_role_sort_v1';
+  let roleSort = 'default';
+  // 按轮数排序；没有轮数的卡放在最后，并保持原来的相对顺序。
+  function sortRolesByRounds(list, mode) {
+    if (mode !== 'desc' && mode !== 'asc') return list;
+    const dir = mode === 'desc' ? -1 : 1, total = r => { const v = roundsCache[String(r.id)]; return v && !v.error && Number.isFinite(v.total) ? v.total : null; };
+    return list.map((r, i) => [r, i]).sort((a, b) => { const x = total(a[0]), y = total(b[0]); if (x == null && y == null) return a[1] - b[1]; if (x == null) return 1; if (y == null) return -1; return (x - y) * dir || a[1] - b[1]; }).map(p => p[0]);
+  }
+  let roundsCache = {}; let roundsSort = 'default';
+  const roundsJob = { running: false, cancel: false, current: '' };
+  try { const raw = W.localStorage.getItem(ROUNDS_KEY); if (raw) roundsCache = JSON.parse(raw) || {}; } catch (_) {}
+  void persistentReadAsync(ROUNDS_KEY, null).then(raw => { try { const v = raw ? JSON.parse(raw) : null; if (v && typeof v === 'object') { roundsCache = { ...v, ...roundsCache }; if (activeTab === 'archives') renderArchivePage(); } } catch (_) {} });
+  function saveRoundsCache() { const raw = JSON.stringify(roundsCache); try { W.localStorage.setItem(ROUNDS_KEY, raw); } catch (_) {} void persistentWrite(ROUNDS_KEY, raw); }
+  function archiveSessionId(archive) { return String(archive?.sourceSessionId || archive?.sessionId || '').trim(); }
+  // 「扫描存档」自己读到的聊天列表（不依赖角色卡扫描）。
+  let archiveRoles = [];
+  try { const raw = W.localStorage.getItem(ARCHIVE_ROLES_KEY); if (raw) archiveRoles = JSON.parse(raw) || []; } catch (_) {}
+  void persistentReadAsync(ARCHIVE_ROLES_KEY, null).then(raw => { try { const v = raw ? JSON.parse(raw) : null; if (Array.isArray(v) && v.length > archiveRoles.length) { archiveRoles = v; if (activeTab === 'archives') renderArchivePage(); } } catch (_) {} });
+  function saveArchiveRoles() { const raw = JSON.stringify(archiveRoles); try { W.localStorage.setItem(ARCHIVE_ROLES_KEY, raw); } catch (_) {} void persistentWrite(ARCHIVE_ROLES_KEY, raw); }
+  // 存档页显示：角色卡扫描里聊过的卡 + 「扫描存档」读到的卡（同一张卡只出现一次，以角色卡扫描的信息为准）。
+  function archiveRoleUniverse() {
+    const map = new Map();
+    for (const r of scannedRoles) if (r._detailScanned || r.lastSessionId || roleHasChatHistory(r)) map.set(String(r.id), r);
+    for (const r of archiveRoles) { const id = String(r.id); const known = map.get(id); if (!known) map.set(id, r); else if (!known.lastSessionId && r.lastSessionId) known.lastSessionId = r.lastSessionId; }
+    return [...map.values()];
+  }
+  function archiveVisibleRoles() {
+    const query = String(panel.querySelector('#archive-search')?.value || '').trim().toLocaleLowerCase();
+    const roles = archiveRoleUniverse().filter(r => (!query || String(r.name || '').toLocaleLowerCase().includes(query) || String(r.authorName || '').toLocaleLowerCase().includes(query)));
+
+    if (roundsSort === 'name') return [...roles].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hans-CN'));
+    return roles;
+  }
+  // 简单限速：同时最多 3 个请求；被限流时等一会儿再试。
+  // 同时最多 3 个请求、每个请求至少间隔 120ms；被限流时等待加倍（3、6、12、24 秒）再试。
+  let dialogActive = 0, dialogLastStart = 0, dialogCooldownUntil = 0;
+  async function dialogApi(path) {
+    for (;;) {
+      const now = Date.now();
+      if (dialogActive < 3 && now >= dialogCooldownUntil && now - dialogLastStart >= 120) break;
+      await sleep(Math.max(40, Math.min(1000, Math.max(dialogCooldownUntil - now, 120 - (now - dialogLastStart)))));
+    }
+    dialogActive++; dialogLastStart = Date.now();
+    try {
+      for (let attempt = 0; ; attempt++) {
+        try { return await apiRequest(path); }
+        catch (e) {
+          const msg = String(e?.message || e);
+          if (attempt < 3 && /429|频繁|too many|HTTP 50[23]|timeout|超时|Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+            const wait = 3000 * Math.pow(2, attempt); dialogCooldownUntil = Math.max(dialogCooldownUntil, Date.now() + wait);
+            await sleep(wait); continue;
+          }
+          if (/HTTP 401|code=401/i.test(msg) && attempt < 1) { authToken = ''; scanStoredAuth(); await sleep(800); continue; }
+          throw e;
+        }
+      }
+    } finally { dialogActive--; }
+  }
+  // 失败原因归类（搜索结果里统计显示）。
+  function dialogFailReason(e) {
+    const m = String(e?.message || e);
+    if (/HTTP 404|code=404|不存在|not found/i.test(m)) return '会话不存在（已跳过）';
+    if (/429|频繁|too many/i.test(m)) return '被网站限流（HTTP 429）';
+    if (/HTTP 401|HTTP 403|code=401|code=403|登录/i.test(m)) return '登录凭证失效（HTTP 401/403）';
+    if (/HTTP 5\d\d|code=5\d\d/i.test(m)) return `服务器错误（${(m.match(/HTTP 5\d\d|code=5\d\d/) || ['5xx'])[0]}）`;
+    if (/Failed to fetch|NetworkError|Load failed|timeout|超时/i.test(m)) return '网络中断或超时';
+    return '其他：' + m.slice(0, 40);
+  }
+  let lastChatSearchSummary = null;
+  function dialogUrl(roleId, sessionId, pageNum, pageSize) {
+    return `/api/dialogs/query?sessionId=${encodeURIComponent(sessionId)}&pageNum=${pageNum}&pageSize=${pageSize}&characterId=${encodeURIComponent(roleId)}`;
+  }
+  async function sessionMessageTotal(roleId, sessionId) {
+    const data = await dialogApi(dialogUrl(roleId, sessionId, 1, 1));
+    const total = Number(data?.total ?? data?.data?.total);
+    return Number.isFinite(total) ? total : (Array.isArray(data?.data) ? data.data.length : 0);
+  }
+  async function ensureArchivesLoaded(role) {
+    const id = String(role.id);
+    const cached = archiveCache.get(id);
+    if (Array.isArray(cached)) return cached;
+    const data = await dialogApi(`/api/sessions/query_archives?characterId=${encodeURIComponent(id)}`);
+    const rows = Array.isArray(data) ? data : (Array.isArray(data?.data) ? data.data : (Array.isArray(data?.data?.data) ? data.data.data : []));
+    archiveCache.set(id, rows); saveArchiveCache();
+    return rows;
+  }
+  // ---- 存档对应的会话：存档对象里哪个 ID 字段才能读到这段聊天，网站没说明，所以逐个试：
+  //      能读到最多消息的那个就是；试出来后记住字段名，之后的存档直接用（读不到再重新试）。
+  const ARCHIVE_FIELD_KEY = 'mufycard_archive_session_field_v1';
+  let learnedArchiveField = ''; try { learnedArchiveField = W.localStorage.getItem(ARCHIVE_FIELD_KEY) || ''; } catch (_) {}
+  const archiveFieldVotes = {};
+  const ARCHIVE_ID_EXCLUDE = /^(character|user|creator|author|mask|model|modeltemplate|owner|account|commentator|folder)_?id$/i;
+  function archiveIdCandidates(archive) {
+    const out = [], seen = new Set();
+    for (const [k, v] of Object.entries(archive || {})) {
+      if (!/id$/i.test(k) || ARCHIVE_ID_EXCLUDE.test(k)) continue;
+      if (v == null || typeof v === 'object') continue;
+      const value = String(v).trim(); if (!value || seen.has(value)) continue;
+      seen.add(value); out.push({ field: k, value });
+    }
+    return out;
+  }
+  const resolvedArchiveSessions = new Map(); // 候选 ID 组合 -> {sessionId, field, total}
+  // notOwn：和当前对话相同、或被多个存档共用的 ID（那是「从哪个会话存出来的」，不是存档自己的会话）。
+  async function resolveArchiveSession(roleId, archive, notOwn = new Set()) {
+    const all = archiveIdCandidates(archive); if (!all.length) return null;
+    const own = all.filter(c => !notOwn.has(c.value));
+    const cands = own.length ? own : all;
+    const key = roleId + '|' + cands.map(c => c.value).join(',');
+    if (resolvedArchiveSessions.has(key)) return resolvedArchiveSessions.get(key);
+    const probe = async c => { try { return await sessionMessageTotal(roleId, c.value); } catch (_) { return -1; } };
+    let best = null;
+    const learned = learnedArchiveField && cands.find(c => c.field === learnedArchiveField);
+    if (learned) { const t = await probe(learned); if (t > 0) best = { sessionId: learned.value, field: learned.field, total: t }; }
+    if (!best) {
+      for (const c of cands) { const t = await probe(c); if (t > (best?.total ?? 0)) best = { sessionId: c.value, field: c.field, total: t }; }
+      if (best) {
+        archiveFieldVotes[best.field] = (archiveFieldVotes[best.field] || 0) + 1;
+        if (archiveFieldVotes[best.field] >= 3 && learnedArchiveField !== best.field) { learnedArchiveField = best.field; try { W.localStorage.setItem(ARCHIVE_FIELD_KEY, best.field); } catch (_) {} }
+      }
+    }
+    resolvedArchiveSessions.set(key, best);
+    return best;
+  }
+  function archiveLabel(a, i) { return `存档：${String(a?.remark || a?.name || '').trim() || (a?.createdAt ? new Date(a.createdAt).toLocaleString('zh-CN', { hour12: false }) : `存档 ${i + 1}`)}`; }
+  // 一张卡的全部会话：当前对话 + 每个存档。返回的 total 是已经读到的消息数（避免重复请求）。
+  async function roleSessions(role) {
+    const id = String(role.id);
+    const list = [];
+    const current = String(role.lastSessionId || '').trim();
+    if (current) list.push({ sessionId: current, label: '当前对话', archive: null, archiveIndex: -1 });
+    const archives = await ensureArchivesLoaded(role);
+    const notOwn = new Set(current ? [current] : []);
+    const seenCount = new Map();
+    for (const a of archives) for (const c of archiveIdCandidates(a)) seenCount.set(c.value, (seenCount.get(c.value) || 0) + 1);
+    if (archives.length > 1) for (const [v, n] of seenCount) if (n > 1) notOwn.add(v);
+    for (let i = 0; i < archives.length; i++) {
+      const a = archives[i];
+      const resolved = await resolveArchiveSession(id, a, notOwn);
+      const sid = resolved?.sessionId || archiveSessionId(a);
+      if (!sid) continue;
+      list.push({ sessionId: sid, label: archiveLabel(a, i), archive: a, archiveIndex: i, total: resolved?.total });
+    }
+    return list;
+  }
+  // 「扫描存档」：读取聊天列表 → 每张聊过的卡读取存档列表。'update'：先看是否换账号；没换只处理还没有存档结果的卡。
+  async function readChatListForArchives(onPage) {
+    const found = new Map();
+    for (let page = 1; page <= 500; page++) {
+      if (roundsJob.cancel) break;
+      const data = await dialogApi(`/api/characters/query_session?pageNum=${page}&pageSize=20&isFollowed=false`);
+      const rows = [data?.list, data?.data, data?.rows, data?.items, Array.isArray(data) ? data : null].find(Array.isArray) || [];
+      let fresh = 0;
+      for (const row of rows) {
+        const c = row?.character || row; const rawId = c?.id ?? c?.characterId ?? row?.characterId;
+        if (rawId == null || String(rawId) === '') continue; const id = String(rawId);
+        if (found.has(id)) continue; fresh++;
+        const sid = [row?.lastSessionId, row?.sessionId, row?.sourceSessionId, row?.last_session_id, row?.session?.id, row?.lastSession?.id, c?.lastSessionId, c?.sessionId].find(v => v != null && String(v).trim());
+        found.set(id, { id, name: String(c?.name || c?.characterName || '未命名'), authorName: String(c?.authorName || c?.creatorName || ''), lastSessionId: sid == null ? '' : String(sid), hasChatHistory: true });
+      }
+      onPage?.(page, found.size);
+      const total = Number(data?.total);
+      if (!rows.length || !fresh || rows.length < 20 || (Number.isFinite(total) && found.size >= total)) break;
+      await sleep(60);
+    }
+    return [...found.values()];
+  }
+  async function runArchiveScan(mode) {
+    if (mode === 'update') {
+      const previousToken = authToken; authToken = ''; scanStoredAuth(); if (!authToken) authToken = previousToken;
+      const nowId = currentAccountCacheId();
+      if (ACCOUNT_CACHE_ID !== 'anonymous' && nowId !== 'anonymous' && nowId !== ACCOUNT_CACHE_ID) {
+        if (!confirm('检测到已经换了账号。需要刷新页面，然后为新账号扫描。现在刷新吗？')) return;
+        location.reload(); return;
+      }
+    }
+    const scanBtn = panel.querySelector('#archive-scan'), updBtn = panel.querySelector('#archive-update'), status = panel.querySelector('#archive-status');
+    roundsJob.running = true; roundsJob.cancel = false;
+    const activeBtn = mode === 'update' ? updBtn : scanBtn, otherBtn = mode === 'update' ? scanBtn : updBtn;
+    activeBtn.textContent = '停止'; otherBtn.disabled = true;
+    let done = 0, failed = 0, targets = [];
+    try {
+      status.textContent = '正在读取聊天列表…';
+      const list = await readChatListForArchives((page, n) => { status.textContent = `正在读取聊天列表第 ${page} 页，已找到 ${n} 张聊过的卡…`; });
+      if (roundsJob.cancel) return;
+      const known = new Map(archiveRoles.map(r => [String(r.id), r]));
+      for (const r of list) { const old = known.get(r.id); if (old) Object.assign(old, r); else { archiveRoles.push(r); known.set(r.id, r); } }
+      saveArchiveRoles(); renderArchivePage();
+      const query = String(panel.querySelector('#archive-search')?.value || '').trim();
+      const pool = query ? archiveVisibleRoles().filter(r => r.lastSessionId || roleHasChatHistory(r)) : list;
+      targets = mode === 'update' ? pool.filter(r => !Array.isArray(archiveCache.get(String(r.id)))) : pool;
+      if (!targets.length) { status.textContent = mode === 'update' ? `没有新增的卡（共 ${list.length} 张聊过的卡）。` : '没有聊过的卡。'; return; }
+      for (const role of targets) {
+        if (roundsJob.cancel) break;
+        roundsJob.current = String(role.id);
+        status.textContent = `正在扫描存档 ${done + 1}/${targets.length}：${role.name || ''}`;
+        try { if (mode === 'full') archiveCache.delete(String(role.id)); const rows = await ensureArchivesLoaded(role); const sr = scannedRoles.find(x => String(x.id) === String(role.id)); if (sr) { sr.archiveCount = rows.length; if (rows.length) sr.hasChatHistory = true; } }
+        catch (e) { failed++; }
+        done++;
+        if (done % 10 === 0) renderArchivePage();
+      }
+    } catch (e) {
+      status.textContent = `扫描存档失败：${e?.message || e}`; return;
+    } finally {
+      roundsJob.running = false; roundsJob.current = '';
+      scanBtn.textContent = '扫描存档'; updBtn.textContent = '更新存档'; scanBtn.disabled = false; updBtn.disabled = false;
+      saveArchiveCache(); renderArchivePage();
+      if (activeTab === 'roles') renderFilteredRoles();
+    }
+    status.textContent = `${roundsJob.cancel ? '已停止，' : ''}存档扫描完成 ${done}/${targets.length}${failed ? `，失败 ${failed}` : ''}。点每张卡的「读取存档」可以展开查看。`;
+  }
+  // ---- 聊天搜索（不写入本机存储；同一次打开页面期间读过的会话留在内存里，重复搜索更快） ----
+  const dialogMemory = new Map(); // sessionId -> [{role, text, time}]（按时间从早到晚）
+  const chatSearchState = { running: false, cancel: false, box: null };
+  function dialogPlainText(msg) {
+    let t = (Array.isArray(msg?.content) ? msg.content : []).map(p => typeof p?.text === 'string' ? p.text : '').join('\n');
+    t = t.replace(/<think>[\s\S]*?<\/think>/gi, ' ').replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|tr|li|details|summary|h\d)>/gi, '\n').replace(/<[^>]*>/g, ' ');
+    const ta = document.createElement('textarea'); ta.innerHTML = t; t = ta.value; // 只解码 &amp; 之类的实体，不会执行任何内容
+    return t.replace(/[ \t ]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+  }
+  async function loadSessionDialogs(roleId, sessionId, onProgress) {
+    if (dialogMemory.has(sessionId)) return dialogMemory.get(sessionId);
+    const rows = []; const seen = new Set();
+    for (let page = 1; page <= 1000; page++) {
+      if (chatSearchState.cancel) throw new Error('已停止');
+      const data = await dialogApi(dialogUrl(roleId, sessionId, page, 50));
+      const list = Array.isArray(data?.data) ? data.data : (Array.isArray(data?.list) ? data.list : []);
+      for (const m of list) { const key = m?.dialogsId || `${m?.createdTime}-${m?.role}`; if (seen.has(key)) continue; seen.add(key); rows.push({ role: m?.role === 'user' ? 'user' : 'assistant', text: dialogPlainText(m), time: m?.createdTime || '' }); }
+      onProgress?.(page);
+      const hasNext = data?.hasNext === true || (data?.hasNext == null && Number.isFinite(Number(data?.total)) && rows.length < Number(data.total) && list.length > 0);
+      if (!list.length || !hasNext) break;
+    }
+    rows.sort((a, b) => String(a.time).localeCompare(String(b.time)));
+    dialogMemory.set(sessionId, rows);
+    return rows;
+  }
+  function snippetAround(text, q, radius) {
+    const i = text.toLocaleLowerCase().indexOf(q); if (i < 0) return escapeHtml(text.slice(0, radius * 2));
+    const start = Math.max(0, i - radius), end = Math.min(text.length, i + q.length + radius);
+    return (start > 0 ? '…' : '') + escapeHtml(text.slice(start, i)) + '<mark>' + escapeHtml(text.slice(i, i + q.length)) + '</mark>' + escapeHtml(text.slice(i + q.length, end)) + (end < text.length ? '…' : '');
+  }
+  function shortLine(m) { if (!m) return ''; const who = m.role === 'user' ? '我' : '角色'; const t = m.text.replace(/\n/g, ' '); return `${who}：${escapeHtml(t.length > 50 ? t.slice(0, 50) + '…' : t)}`; }
+  const CHAT_JUMP_KEY = 'mufycard_chat_jump_target';
+  function renderChatHits(hitsBox, role, s, msgs, q, budget) {
+    let added = 0;
+    msgs.forEach((m, i) => {
+      if (added >= budget || !m.text.toLocaleLowerCase().includes(q)) return;
+      added++;
+      const hit = document.createElement('div'); hit.className = 'chat-hit';
+      const when = m.time ? new Date(m.time).toLocaleString('zh-CN', { hour12: false }) : '';
+      const href = archiveUrl(role, s.archive || { sessionId: s.sessionId });
+      hit.innerHTML = `<div class="chat-hit-where">${escapeHtml(role.name || '未命名角色')} · ${escapeHtml(s.label)}</div>${i > 0 ? `<div class="chat-hit-ctx">↑ ${shortLine(msgs[i - 1])}</div>` : ''}<div class="chat-hit-main">${m.role === 'user' ? '我' : '角色'}：${snippetAround(m.text.replace(/\n/g, ' '), q, 60)}</div>${i < msgs.length - 1 ? `<div class="chat-hit-ctx">↓ ${shortLine(msgs[i + 1])}</div>` : ''}<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span class="chat-hit-ctx" style="font-size:11px">${escapeHtml(when)}</span><a href="${escapeHtml(href)}">打开并定位到这句 →</a></div>`;
+      // 点击跳转前记下要定位的句子（关键词前后各一小段），打开聊天页后自动往上翻找到它。
+      const flat = m.text.replace(/\s+/g, ' '); const at = flat.toLocaleLowerCase().indexOf(q);
+      const target = { roleId: String(role.id), sessionId: s.sessionId, keyword: flat.slice(at, at + q.length), before: flat.slice(Math.max(0, at - 8), at), after: flat.slice(at + q.length, at + q.length + 8), isArchive: Boolean(s.archive), at: Date.now() };
+      hit.querySelector('a').addEventListener('click', () => { try { W.sessionStorage.setItem(CHAT_JUMP_KEY, JSON.stringify(target)); } catch (_) {} });
+      hitsBox.appendChild(hit);
+    });
+    return added;
+  }
+  async function runChatSearch() {
+    const input = panel.querySelector('#chat-search-q'), btn = panel.querySelector('#chat-search-go');
+    const raw = String(input.value || '').trim(); const q = raw.toLocaleLowerCase();
+    if (!q) { showToast('请输入要搜索的关键词。', 'err'); return; }
+    const roles = archiveVisibleRoles().filter(r => r.lastSessionId || roleHasChatHistory(r));
+    if (!roles.length) { showToast('当前列表里没有聊过的角色卡。', 'err'); return; }
+    chatSearchState.running = true; chatSearchState.cancel = false; btn.textContent = '停止';
+    const box = document.createElement('section'); box.className = 'chat-results'; chatSearchState.box = box;
+    box.innerHTML = `<div class="chat-results-head"><span data-progress>准备搜索…</span><button type="button" data-close>关闭结果</button></div><div data-hits style="display:grid;gap:8px"></div>`;
+    box.querySelector('[data-close]').onclick = () => { chatSearchState.cancel = true; chatSearchState.box = null; box.remove(); };
+    renderArchivePage(); listContainer.scrollTop = 0;
+    const progress = box.querySelector('[data-progress]'), hitsBox = box.querySelector('[data-hits]');
+    let hitCount = 0, roleDone = 0, failed = 0, skipped = 0; const MAX_HITS = 300;
+    const reasons = new Map(), failedJobs = [];
+    const noteFail = (reason, job) => { reasons.set(reason, (reasons.get(reason) || 0) + 1); if (/已跳过/.test(reason)) skipped++; else { failed++; if (job) failedJobs.push(job); } };
+    try {
+      for (const role of roles) {
+        if (chatSearchState.cancel || hitCount >= MAX_HITS) break;
+        const id = String(role.id);
+        let sessions = [];
+        try { sessions = await roleSessions(role); } catch (e) { if (chatSearchState.cancel) break; noteFail(dialogFailReason(e), { role }); roleDone++; continue; }
+        for (const s of sessions) {
+          if (chatSearchState.cancel || hitCount >= MAX_HITS) break;
+          let msgs;
+          try { msgs = await loadSessionDialogs(id, s.sessionId, page => { progress.textContent = `正在搜索 ${roleDone + 1}/${roles.length}：${role.name || ''} · ${s.label}（第 ${page} 页）· 已找到 ${hitCount} 处`; }); }
+          catch (e) { if (chatSearchState.cancel) break; noteFail(dialogFailReason(e), { role, session: s }); continue; }
+          hitCount += renderChatHits(hitsBox, role, s, msgs, q, MAX_HITS - hitCount);
+        }
+        roleDone++;
+      }
+      const finish = () => {
+        const why = [...reasons.entries()].sort((x, y) => y[1] - x[1]).map(([k, n]) => `${k} × ${n}`).join('；');
+        progress.textContent = `${chatSearchState.cancel ? '已停止。' : '搜索完成。'}「${raw}」在 ${roleDone}/${roles.length} 张卡中找到 ${hitCount} 处${hitCount >= MAX_HITS ? `（只显示前 ${MAX_HITS} 处，可以用更具体的词）` : ''}${failed ? `；${failed} 个会话读取失败` : ''}${skipped ? `；${skipped} 个会话已不存在（跳过）` : ''}。`;
+        let failBox = box.querySelector('[data-fail]');
+        if (!failBox) { failBox = document.createElement('div'); failBox.setAttribute('data-fail', ''); failBox.className = 'chat-hit-ctx'; failBox.style.cssText = 'font-size:11px;display:grid;gap:5px'; box.insertBefore(failBox, hitsBox); }
+        failBox.innerHTML = why ? `<div>原因：${escapeHtml(why)}</div>${failedJobs.length ? `<button type="button" data-retry style="justify-self:start;border:1px solid #6558a5;border-radius:7px;background:#3b326c;color:#fff;padding:5px 10px;font-size:11px">重试失败的 ${failedJobs.length} 个（会慢一点）</button>` : ''}` : '';
+        const retry = failBox.querySelector('[data-retry]');
+        if (retry) retry.onclick = async () => {
+          if (chatSearchState.running) return;
+          chatSearchState.running = true; chatSearchState.cancel = false; btn.textContent = '停止'; retry.disabled = true;
+          const jobs = failedJobs.splice(0); failed = 0; reasons.clear(); skipped = 0;
+          try {
+            for (let k = 0; k < jobs.length && !chatSearchState.cancel; k++) {
+              const { role, session } = jobs[k];
+              progress.textContent = `正在重试 ${k + 1}/${jobs.length}：${role.name || ''}`;
+              await sleep(800);
+              try {
+                const list = session ? [session] : await roleSessions(role);
+                for (const ss of list) {
+                  try { const msgs = await loadSessionDialogs(String(role.id), ss.sessionId); hitCount += renderChatHits(hitsBox, role, ss, msgs, q, MAX_HITS - hitCount); }
+                  catch (e) { noteFail(dialogFailReason(e), { role, session: ss }); }
+                }
+              } catch (e) { noteFail(dialogFailReason(e), { role }); }
+            }
+          } finally { chatSearchState.running = false; btn.textContent = '搜索'; finish(); }
+        };
+        lastChatSearchSummary = { at: new Date().toISOString(), queryLength: raw.length, cards: roles.length, cardsDone: roleDone, hits: hitCount, failed, skipped, reasons: Object.fromEntries(reasons) };
+        if (!hitCount && !chatSearchState.cancel && !hitsBox.children.length) hitsBox.innerHTML = '<div class="chat-hit-ctx" style="font-size:12px">没有找到。</div>';
+      };
+      finish();
+    } finally {
+      chatSearchState.running = false; btn.textContent = '搜索';
+    }
+  }
+  // ================= 4.3.0：诊断（更多 → 最下面） =================
+  // 只收集数量、状态、接口返回的结构与报错，不收集聊天内容和登录凭证。
+  const DIAG_EMAIL_KEY = 'mufycard_diag_email', DIAG_FORMSPREE_KEY = 'mufycard_diag_formspree', DIAG_CONTACT_KEY = 'mufycard_diag_contact';
+  // 默认发送通道：诊断报告通过 Formspree 直接发到作者邮箱（「邮箱设置」里可以换成自己的链接）。
+  const DIAG_DEFAULT_FORMSPREE = 'https://formspree.io/f/mqpqerqn';
+  const DIAG_GROUPS = [
+    { group: '角色卡', items: [['role-all', '角色总数', 'all'], ['role-fav', '已收藏', 'fav'], ['role-unfav', '未收藏', 'unfav'], ['role-deleted', '失效', 'deleted'], ['role-unknown', '待确认', 'unknown'], ['role-authors', '作者数量', 'authors'], ['role-fav-unchatted', '收藏未聊', 'fav-unchatted'], ['role-fav-chatted', '收藏已聊', 'fav-chatted'], ['role-trending', '趋势榜', 'trending']] },
+    { group: '角色存档', items: [['archive-search', '搜索聊天记录'], ['archive-count', '存档数量']] },
+    { group: '面具', items: [['mask-remote', '网站面具缓存'], ['mask-local', '本地面具']] },
+    { group: '更多', items: [['more-wardrobe-user', 'User 衣柜'], ['more-wardrobe-char', 'Char 衣柜'], ['more-music', '音乐播放器'], ['more-command', '指令库'], ['more-sticker', '小u表情包'], ['more-avatar', '小u新头像'], ['more-notes', '备忘录'], ['more-link-import', '导入链接'], ['more-persona', '随机人物生成器'], ['more-folder', '收藏夹'], ['more-chat-assist', '聊天辅助']] }
+  ];
+  const diagState = { modules: new Set(), picked: [], query: '', running: false, report: '' };
+  function diagLabel(key) { for (const g of DIAG_GROUPS) for (const it of g.items) if (it[0] === key) return `${g.group}·${it[1]}`; return key; }
+  function diagCategoryRoles(cat) {
+    const savedFilter = activeRoleFilter, box = panel.querySelector('#role-search'), savedQuery = box ? box.value : '';
+    try { activeRoleFilter = cat; if (box) box.value = ''; return getFilteredRoleTargets(); }
+    finally { activeRoleFilter = savedFilter; if (box) box.value = savedQuery; }
+  }
+  // 卡片候选：根据所选模块列出对应分类里的卡（没选角色卡/存档模块时列出全部）。
+  function diagCandidateRoles() {
+    const map = new Map();
+    for (const key of diagState.modules) {
+      const item = DIAG_GROUPS[0].items.find(x => x[0] === key);
+      if (item && item[2] !== 'trending') for (const r of diagCategoryRoles(item[2])) map.set(String(r.id), r);
+      if (key.startsWith('archive-')) for (const r of archiveRoleUniverse()) map.set(String(r.id), r);
+    }
+    return map.size ? [...map.values()] : [...scannedRoles];
+  }
+  const diagCut = (v, n = 60) => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t && t.length > n ? t.slice(0, n) + '…' : t; };
+  const diagShape = (v, depth = 0) => { if (Array.isArray(v)) return depth > 2 ? `array(${v.length})` : { array: v.length, first: v.length ? diagShape(v[0], depth + 1) : null }; if (v && typeof v === 'object') { if (depth > 2) return 'object'; const o = {}; for (const [k, x] of Object.entries(v).slice(0, 30)) o[k] = diagShape(x, depth + 1); return o; } if (typeof v === 'string') return `str(${v.length})`; return typeof v === 'number' ? 'num' : typeof v; };
+  async function diagApi(path, method = 'GET', body = null) {
+    const t = Date.now();
+    try { const data = await apiRequest(path, method, body); return { ok: true, ms: Date.now() - t, data }; }
+    catch (e) { return { ok: false, ms: Date.now() - t, error: String(e?.message || e).slice(0, 160) }; }
+  }
+  function diagTally(list, fn, top = 8) { const m = new Map(); for (const x of list) { const k = fn(x) || '（空）'; m.set(k, (m.get(k) || 0) + 1); } return Object.fromEntries([...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, top)); }
+  function diagRoleSummary(r) {
+    return { id: r.id, name: diagCut(r.name, 30), linkStatus: r.linkStatus, detailScanned: Boolean(r._detailScanned), detailError: diagCut(r.detailError || '', 120), isFav: Boolean(r.isFav), hasChatHistory: Boolean(r.hasChatHistory), lastSessionId: Boolean(r.lastSessionId), authorName: diagCut(r.authorName || '', 20), authorId: Boolean(r.authorId), tags: Array.isArray(r.tags) ? r.tags.length : 0, maskName: diagCut(r.maskName || '', 20), archiveCount: r.archiveCount, lastCheckedAt: r.lastCheckedAt ? new Date(r.lastCheckedAt).toISOString() : '', fromTrend: Boolean(r._fromTrend) };
+  }
+  async function diagEnvironment() {
+    const env = { script: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '4.3.7', manager: (typeof GM_info !== 'undefined' && `${GM_info?.scriptHandler || '?'} ${GM_info?.version || ''}`.trim()) || '未知', ua: navigator.userAgent, lang: navigator.language, screen: `${screen.width}x${screen.height}@${W.devicePixelRatio || 1}`, viewport: `${W.innerWidth}x${W.innerHeight}`, page: location.pathname + (currentChatRoleId() ? '?roleId=…' : ''), time: new Date().toISOString() };
+    env.storage = {
+      gmAsync: typeof GM !== 'undefined' && typeof GM.setValue === 'function', gmSync: typeof GM_setValue === 'function', unsafeWindow: typeof unsafeWindow !== 'undefined', jszip: typeof JSZip !== 'undefined', gmXhr: typeof GM_xmlhttpRequest === 'function' || (typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function')
+    };
+    try { W.localStorage.setItem('__mufy_diag', '1'); env.storage.localStorage = W.localStorage.getItem('__mufy_diag') === '1'; W.localStorage.removeItem('__mufy_diag'); } catch (e) { env.storage.localStorage = 'ERR ' + diagCut(e?.message || e, 40); }
+    try { await new Promise((res, rej) => { const q = W.indexedDB.open('mufycard_diag_probe', 1); q.onsuccess = () => { q.result.close(); res(); }; q.onerror = () => rej(q.error); setTimeout(() => rej(new Error('超时')), 4000); }); env.storage.indexedDB = true; } catch (e) { env.storage.indexedDB = 'ERR ' + diagCut(e?.message || e, 40); }
+    try { const est = await navigator.storage?.estimate?.(); if (est) env.storage.quotaMB = `${Math.round((est.usage || 0) / 1048576)}/${Math.round((est.quota || 0) / 1048576)}`; } catch (_) {}
+    scanStoredAuth();
+    env.login = { hasToken: Boolean(authToken), account: ACCOUNT_CACHE_ID === 'anonymous' ? 'anonymous' : '已登录', accountMatchesNow: currentAccountCacheId() === ACCOUNT_CACHE_ID };
+    env.scan = { running: scanRunning, paused: scanPaused, roles: scannedRoles.length, detailDone: scannedRoles.filter(r => r._detailScanned).length };
+    return env;
+  }
+  // 每个模块一个检查函数，返回一个对象。
+  const DIAG_CHECKS = {
+    async role(cat, label) {
+      const list = cat === 'trending' ? [] : diagCategoryRoles(cat);
+      const ui = panel.querySelector(`#count-${cat === 'all' ? 'total' : cat}`)?.textContent || '';
+      const out = { localCount: cat === 'authors' ? new Set(list.map(r => r.authorName)).size : list.length, shownOnScreen: ui };
+      if (cat === 'all') {
+        out.totalStored = scannedRoles.length; out.byStatus = diagTally(scannedRoles, r => r.linkStatus || 'unknown');
+        const a = await diagApi('/api/characters/query_session?pageNum=1&pageSize=20&isFollowed=false'); out.apiChatList = a.ok ? { total: a.data?.total, firstPage: (a.data?.list || a.data?.data || []).length, ms: a.ms } : a.error;
+        const b = await diagApi('/api/characters/query_session?pageNum=1&pageSize=20&isFollowed=true'); out.apiFavList = b.ok ? { total: b.data?.total, firstPage: (b.data?.list || b.data?.data || []).length, ms: b.ms } : b.error;
+      }
+      if (cat === 'unknown') { out.notDetailScanned = list.filter(r => !r._detailScanned).length; out.reasons = diagTally(list, r => diagCut(r.detailError || '', 50)); }
+      if (cat === 'deleted') { out.reasons = diagTally(list, r => diagCut(r.detailError || '', 50)); out.fromFolders = list.filter(r => /收藏夹|未返回角色资料/.test(r.detailError || '')).length; }
+      if (cat === 'authors') { out.rolesWithAuthor = list.length; out.unknownAuthor = scannedRoles.filter(r => !r.authorName || r.authorName === '未知作者').length; out.authorIdOnly = scannedRoles.filter(r => r.authorId && (!r.authorName || r.authorName === '未知作者')).length; }
+      if (cat === 'fav' || cat === 'unfav') {
+        // 把网站收藏列表完整读一遍，和本地逐张比对，找出差的是哪几张。
+        const favAll = scannedRoles.filter(r => r.isFav);
+        out.localFavBreakdown = { all: favAll.length, active: favAll.filter(r => r.linkStatus === 'active').length, deleted: favAll.filter(r => roleIsDeleted(r)).length, pending: favAll.filter(r => !r.linkStatus || r.linkStatus === 'unknown').length };
+        const ids = new Set(); let pages = 0, apiTotal = null, dupRows = 0;
+        for (let page = 1; page <= 100; page++) {
+          const r = await diagApi(`/api/characters/query_session?pageNum=${page}&pageSize=20&isFollowed=true`); pages++;
+          if (!r.ok) { out.favListError = r.error; break; }
+          apiTotal = r.data?.total; const rows = r.data?.list || r.data?.data || r.data?.rows || [];
+          let fresh = 0;
+          for (const row of rows) { const c = row?.character || row; const id = String(c?.id ?? c?.characterId ?? row?.characterId ?? '').trim(); if (!id) continue; if (ids.has(id)) dupRows++; else { ids.add(id); fresh++; } }
+          if (!rows.length || !fresh || (Number.isFinite(Number(apiTotal)) && ids.size >= Number(apiTotal))) break;
+        }
+        out.siteFavList = { total: apiTotal, uniqueRead: ids.size, pages, duplicateRows: dupRows };
+        const localIds = new Set(favAll.map(r => String(r.id)));
+        const describe = id => { const r = scannedRoles.find(x => String(x.id) === id); return r ? { id, name: diagCut(r.name, 20), isFavLocal: Boolean(r.isFav), linkStatus: r.linkStatus || 'unknown', detailError: diagCut(r.detailError || '', 40) } : { id, notInLocalList: true }; };
+        const onSiteNotLocal = [...ids].filter(id => !localIds.has(id));
+        const localNotOnSite = [...localIds].filter(id => !ids.has(id));
+        out.onSiteButNotFavLocally = { count: onSiteNotLocal.length, cards: onSiteNotLocal.slice(0, 15).map(describe) };
+        out.favLocallyButNotOnSite = { count: localNotOnSite.length, cards: localNotOnSite.slice(0, 15).map(describe) };
+        out.explain = '已收藏分类不计失效的卡；deleted 里的数量就是收藏了但已失效的卡';
+      }
+      if (cat === 'fav-unchatted' || cat === 'fav-chatted') { out.favTotal = scannedRoles.filter(r => r.isFav).length; out.chatFlagWithoutSession = scannedRoles.filter(r => r.hasChatHistory && !r.lastSessionId).length; out.sessionWithoutChatFlag = scannedRoles.filter(r => !r.hasChatHistory && r.lastSessionId).length; out.withArchives = list.filter(r => Array.isArray(archiveCache.get(String(r.id))) && archiveCache.get(String(r.id)).length).length; }
+      if (cat === 'trending') {
+        out.cached = trendCache ? { items: trendCache.items?.length, savedAt: trendCache.savedAt, total: trendCache.total } : null;
+        const t = await diagApi('/api/characters/query', 'POST', { pageNum: 1, pageSize: 16, sortBy: 'trending', genderText: '全性别', tags: [], search: '', showNsfw: false });
+        out.apiTrending = t.ok ? { rows: Array.isArray(t.data?.data) ? t.data.data.length : diagShape(t.data), total: t.data?.total, ms: t.ms } : t.error;
+        out.alreadyInList = (trendCache?.items || []).filter(it => scannedRoles.some(r => String(r.id) === String(it.characterId))).length;
+      }
+      out.sample = list.slice(0, 3).map(diagRoleSummary);
+      return out;
+    },
+    async 'archive-count'() {
+      const chatted = archiveRoleUniverse();
+      const withData = chatted.filter(r => Array.isArray(archiveCache.get(String(r.id))));
+      const out = { chattedCards: chatted.length, fromCardScan: scannedRoles.filter(r => r.lastSessionId || roleHasChatHistory(r)).length, fromArchiveScan: archiveRoles.length, cardsWithArchiveData: withData.length, totalArchives: withData.reduce((n, r) => n + archiveCache.get(String(r.id)).length, 0), errorsInCache: [...archiveCache.values()].filter(v => v && v.error).length, learnedArchiveField };
+      const probe = withData[0] || chatted[0];
+      if (probe) { const a = await diagApi(`/api/sessions/query_archives?characterId=${encodeURIComponent(probe.id)}`); const rows = a.ok ? (Array.isArray(a.data) ? a.data : (a.data?.data || [])) : null; out.apiProbe = a.ok ? { card: diagCut(probe.name, 20), count: rows?.length, fields: Object.keys(rows?.[0] || {}), ms: a.ms } : a.error; }
+      return out;
+    },
+    async 'archive-search'() {
+      const out = { inMemorySessions: dialogMemory.size, learnedArchiveField, lastSearchRunning: chatSearchState.running, lastSearch: lastChatSearchSummary };
+      const probe = archiveRoleUniverse().find(r => r.lastSessionId);
+      if (probe) { const d = await diagApi(dialogUrl(String(probe.id), probe.lastSessionId, 1, 5)); out.apiDialogs = d.ok ? { card: diagCut(probe.name, 20), total: d.data?.total, hasNext: d.data?.hasNext, rows: (d.data?.data || []).length, fields: Object.keys(d.data?.data?.[0] || {}), contentTypes: [...new Set((d.data?.data || []).flatMap(m => (m.content || []).map(c => c.type)))], ms: d.ms } : d.error; }
+      else out.apiDialogs = '没有带会话 ID 的卡（请先扫描角色卡或扫描存档）';
+      return out;
+    },
+    async 'mask-remote'() { const m = await diagApi('/api/masks/query', 'POST', { page: 1, pageNum: 1, pageSize: 100 }); return { cached: remoteMasks.length, apiFirstPage: m.ok ? { rows: (m.data?.list || m.data?.data || m.data?.rows || []).length, shape: diagShape(m.data), ms: m.ms } : m.error, sample: remoteMasks.slice(0, 2).map(x => ({ id: x.maskId, name: diagCut(x.maskName, 20) })) }; },
+    async 'mask-local'() { return { localMasks: localMasks.length, fields: Object.keys(localMasks[0] || {}), withoutName: localMasks.filter(x => !String(x.maskName || x.name || '').trim()).length }; },
+    async wardrobe(type) {
+      const g = wardrobeData?.[type] || { items: [], categories: [] };
+      const imgs = g.items.filter(x => x.image); const bytes = imgs.reduce((n, x) => n + String(x.image).length, 0);
+      const out = { items: g.items.length, categories: g.categories, uncategorized: g.items.filter(x => !(Array.isArray(x.categories) ? x.categories.length : x.category)).length, withImage: imgs.length, imageMB: +(bytes / 1048576).toFixed(2), urlImages: imgs.filter(x => /^https?:/.test(x.image)).length };
+      try { const db = await withTimeoutMufy(readWardrobeDB(), 8000, 'IndexedDB 读取超时'); out.indexedDBItems = db?.[type]?.items?.length ?? null; } catch (e) { out.indexedDBItems = 'ERR ' + diagCut(e?.message || e, 50); }
+      return out;
+    },
+    async 'more-music'() { return { tracks: musicTracks.length, categories: musicCategories.length, mode: musicMode, localFiles: musicTracks.filter(t => /^blob:|^data:|indexeddb/i.test(String(t.url || t.src || ''))).length }; },
+    async 'more-command'() { return { items: commandItems.length, categories: [...new Set(commandItems.map(x => x.category || '未分类'))].length }; },
+    async 'more-sticker'() { return { items: stickerData.items.length, categories: stickerData.categories, noUrl: stickerData.items.filter(x => !x.url).length }; },
+    async 'more-avatar'() { return { items: avatarData.items.length, categories: avatarData.categories }; },
+    async 'more-notes'() { return { items: noteItems.length, pinned: noteItems.filter(x => x.pinned).length }; },
+    async 'more-persona'() { return { saved: personaSaved.length }; },
+    async 'more-folder'() {
+      const f = await diagApi('/api/favorites/list?pageNum=1&pageSize=20');
+      const rows = f.ok ? folderRowsFromResponse({ data: f.data }) : [];
+      const out = { apiFolders: f.ok ? { firstPage: rows.length, total: f.data?.total, ms: f.ms } : f.error, pageLoaded: Array.isArray(folderPageState.folders) ? folderPageState.folders.length : null };
+      if (rows[0]) { const c = await diagApi(`/api/favorites/?id=${encodeURIComponent(rows[0].id)}`); out.firstFolderContent = c.ok ? diagShape(c.data) : c.error; }
+      return out;
+    },
+    async 'more-link-import'() {
+      const live = scannedRoles.filter(r => !roleIsDeleted(r));
+      return { chatListCards: live.length, cardsWithKnownShareCode: live.filter(r => r.shareCode).length, lastImport: lastLinkImportDebug };
+    },
+    async 'more-chat-assist'() {
+      const rid = currentChatRoleId(); const sc = rid ? findChatScroller() : null;
+      return { scrollButtonsOn: chatScrollButtonsOn, onChatPage: Boolean(rid), backgrounds: Object.keys(chatBackgrounds).length, currentHasBackground: Boolean(rid && chatBackgrounds[rid]), scroller: sc ? { tag: sc.tagName, cls: diagCut(String(sc.className || ''), 60), scrollH: sc.scrollHeight, clientH: sc.clientHeight } : null, backgroundApplied: Boolean(document.querySelector('.mufycard-chat-bg')) };
+    }
+  };
+  async function diagPickedRole(role, wantArchives) {
+    const id = String(role.id), out = { stored: diagRoleSummary(role) };
+    const d = await diagApi(`/api/characters/get?id=${encodeURIComponent(id)}`);
+    out.apiDetail = d.ok ? { ms: d.ms, shape: diagShape(d.data), status: d.data?.status ?? d.data?.state ?? null, isDeleted: d.data?.isDeleted ?? null } : { error: d.error, classified: classifyDetailError(d.error) };
+    if (role.lastSessionId) { const s = await diagApi(dialogUrl(id, role.lastSessionId, 1, 1)); out.currentSession = s.ok ? { total: s.data?.total, ms: s.ms } : s.error; }
+    if (wantArchives || role.lastSessionId) {
+      const a = await diagApi(`/api/sessions/query_archives?characterId=${encodeURIComponent(id)}`);
+      const rows = a.ok ? (Array.isArray(a.data) ? a.data : (a.data?.data || [])) : null;
+      out.archives = a.ok ? { count: rows.length, cached: Array.isArray(archiveCache.get(id)) ? archiveCache.get(id).length : null, fields: Object.keys(rows[0] || {}) } : a.error;
+      if (rows && rows[0]) { const sid = rows[0].sourceSessionId || rows[0].sessionId; if (sid) { const t = await diagApi(dialogUrl(id, String(sid), 1, 1)); out.archives.firstArchiveTotal = t.ok ? t.data?.total : t.error; } }
+    }
+    return out;
+  }
+  async function runDiagnosis(ui) {
+    if (diagState.running) return;
+    if (!diagState.modules.size) { showToast('请至少勾选一个模块。', 'err'); return; }
+    diagState.running = true; ui.run.disabled = true; ui.run.textContent = '诊断中…';
+    const steps = [{ label: '基础环境', fn: async report => { report.environment = await diagEnvironment(); } }];
+    for (const key of diagState.modules) {
+      const roleItem = DIAG_GROUPS[0].items.find(x => x[0] === key);
+      steps.push({ label: diagLabel(key), fn: async report => {
+        try {
+          let res;
+          if (roleItem) res = await DIAG_CHECKS.role(roleItem[2], roleItem[1]);
+          else if (key === 'more-wardrobe-user') res = await DIAG_CHECKS.wardrobe('user');
+          else if (key === 'more-wardrobe-char') res = await DIAG_CHECKS.wardrobe('char');
+          else res = await DIAG_CHECKS[key]();
+          report.modules[diagLabel(key)] = res;
+        } catch (e) { report.modules[diagLabel(key)] = { checkError: String(e?.message || e).slice(0, 200) }; }
+      } });
+    }
+    const wantArchives = [...diagState.modules].some(k => k.startsWith('archive-'));
+    for (const role of diagState.picked) steps.push({ label: `指定卡：${role.name || role.id}`, fn: async report => { try { report.pickedCards.push(await diagPickedRole(role, wantArchives)); } catch (e) { report.pickedCards.push({ id: role.id, checkError: String(e?.message || e) }); } } });
+    const report = { title: 'MufyCard 诊断报告', contact: ui.contact.value.trim(), note: ui.note.value.trim(), modulesChecked: [...diagState.modules].map(diagLabel), modules: {}, pickedCards: [] };
+    try {
+      for (let i = 0; i < steps.length; i++) {
+        ui.bar.style.width = `${Math.round(i / steps.length * 100)}%`;
+        ui.status.textContent = `正在检查 ${i + 1}/${steps.length}：${steps[i].label}`;
+        await steps[i].fn(report);
+      }
+      ui.bar.style.width = '100%';
+      ui.status.textContent = `诊断完成，共检查 ${steps.length} 项。`;
+      diagState.report = JSON.stringify(report, null, 1);
+      ui.result.value = diagState.report; ui.resultBox.style.display = 'flex'; ui.reopen.style.display = '';
+    } finally { diagState.running = false; ui.run.disabled = false; ui.run.textContent = '重新诊断'; }
+  }
+  async function sendDiagnosisEmail(ui) {
+    const text = diagState.report; if (!text) return;
+    const note = ui.note.value.trim(), contact = ui.contact.value.trim();
+    const contactIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact);
+    const subject = `MufyCard 诊断报告 ${new Date().toLocaleString('zh-CN', { hour12: false })}${contact ? ` · ${contact.slice(0, 30)}` : ''}${note ? ` · ${note.slice(0, 30)}` : ''}`;
+    const custom = ui.formspree.value.trim(), email = ui.email.value.trim();
+    try { W.localStorage.setItem(DIAG_FORMSPREE_KEY, custom); W.localStorage.setItem(DIAG_EMAIL_KEY, email); } catch (_) {}
+    if (custom && !/^https:\/\/formspree\.io\/f\/[A-Za-z0-9]+$/.test(custom)) { showToast('Formspree 链接格式应为 https://formspree.io/f/xxxx', 'err'); return; }
+    const endpoint = custom || DIAG_DEFAULT_FORMSPREE;
+    // ① 直接发送（Formspree 代发到邮箱）。
+    ui.send.disabled = true; ui.send.textContent = '发送中…';
+    try {
+      const resp = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ _subject: subject, ...(contactIsEmail ? { email: contact } : {}), contact: contact || '（没有填写）', note: note || '（没有填写）', message: text }) });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      showToast('诊断报告已发送。', 'ok');
+      return;
+    } catch (e) {
+      showToast(`直接发送失败（${e?.message || e}），改为打开邮件 App；也可以用「一键复制」。`, 'err');
+    } finally { ui.send.disabled = false; ui.send.textContent = '发送到邮箱'; }
+    // ② 失败时：打开邮件 App（正文太长只放前面一部分，完整内容请用复制）。
+    const body = (contact ? `联系方式：${contact}\n` : '') + (note ? `问题描述：${note}\n\n` : '') + (text.length > 1800 ? text.slice(0, 1800) + '\n…（内容太长已截断，完整报告请在诊断窗口点「一键复制」）' : text);
+    const link = document.createElement('a');
+    link.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    link.style.display = 'none'; document.body.appendChild(link); link.click(); setTimeout(() => link.remove(), 500);
+  }
+  // 4.3.5：导入链接——粘贴任意文字，挑出 roleId=数字 的角色链接，逐个检查在当前账号上是否有效，
+  // 有效的列成可勾选的清单，可一键勾选未收藏的、一键收藏，并可顺便加入一个收藏夹。
+  // 从任意文字里挑出链接：roleId=数字 或 shareCode=分享码；链接前面那行文字当作「备注名」，不影响识别。
+  function extractLinksFromText(text) {
+    const src = String(text || ''); const out = []; const seen = new Set();
+    const re = /(?:roleId|characterId)=(\d{3,})|shareCode=([A-Za-z0-9_-]{4,})/gi; let m, last = 0;
+    while ((m = re.exec(src))) {
+      const before = src.slice(last, m.index).replace(/https?:\/\/\S*$/i, '');
+      const label = (before.split(/\n/).map(x => x.replace(/https?:\/\/\S+/gi, '').trim()).filter(Boolean).pop() || '').replace(/[。，,;；]+$/, '').slice(0, 80);
+      last = re.lastIndex;
+      const key = m[1] ? `id:${m[1]}` : `sc:${m[2]}`; if (seen.has(key)) continue; seen.add(key);
+      out.push(m[1] ? { key, id: m[1], label } : { key, code: m[2], id: '', label });
+    }
+    return out;
+  }
+  let lastLinkImportDebug = null;
+  // 4.3.7：仅链接的卡只有聊过的账号才能打开，所以分享码要在「你的聊天列表」里对：
+  // 角色详情里带着它自己的分享码，逐张核对（核对过的会记在卡上，下次直接对上）；详情里没有分享码时，按链接前的卡名对。
+  function extractShareCodeFromDetail(d, depth = 0) {
+    if (!d || typeof d !== 'object' || depth > 2) return '';
+    for (const [k, v] of Object.entries(d)) {
+      if (typeof v === 'string' && /share/i.test(k)) {
+        const m = v.match(/shareCode=([A-Za-z0-9_-]{4,})/); if (m) return m[1];
+        if (/^[A-Za-z0-9_-]{6,40}$/.test(v) && !/^\d+$/.test(v)) return v;
+      }
+    }
+    for (const v of Object.values(d)) if (v && typeof v === 'object' && !Array.isArray(v)) { const c = extractShareCodeFromDetail(v, depth + 1); if (c) return c; }
+    return '';
+  }
+  const normCardName = t => String(t || '').replace(/[\s【】\[\]（）()「」『』<>《》·・,，\/、|｜:：!！?？~～\-_.。'"“”‘’#＃*＊]/g, '').toLowerCase();
+  function labelMatchesName(label, name) {
+    const n = normCardName(name); if (n.length < 2) return false;
+    const full = normCardName(label); const core = normCardName(String(label || '').split(/[【\[（(「『<《]/)[0]);
+    if (n === full || n === core) return true;
+    return core.length >= 2 && (n.includes(core) || core.includes(n)) || (full.length >= 2 && full.includes(n) && n.length >= 4);
+  }
+  function linkDetailInfo(detailData) {
+    const d = detailData?.data?.data || detailData?.data || detailData?.character || detailData;
+    const ok = Boolean(d && typeof d === 'object' && !Array.isArray(d) && (d.id || d.characterId || d.name || d.characterName || d.authorId || d.authorName));
+    const statusText = String(d?.status ?? d?.linkStatus ?? d?.state ?? '').toLowerCase();
+    const dead = d?.isDeleted === true || d?.deleted === true || d?.isAvailable === false || d?.available === false || /^(deleted|removed|expired|offline|unavailable|disabled|下架|已下架|已删除|失效)$/.test(statusText);
+    const pick = (...v) => v.find(x => typeof x === 'string' && x.trim());
+    const fav = [d?.isFollowed, d?.isFavorite, d?.followed, d?.isFollow, d?.favorite].find(v => typeof v === 'boolean');
+    return { valid: ok && !dead, why: !ok ? '角色详情接口没返回角色资料' : dead ? `网站标记为不可用（${statusText || 'isDeleted/available'}）` : '', name: pick(d?.name, d?.characterName) || '', author: pick(d?.authorName, d?.creatorName, d?.author?.nickname, d?.author?.username, d?.user?.nickname, d?.user?.username, d?.nickname) || '', fav };
+  }
+  function openLinkImportDialog() {
+    const old = panel.querySelector('#link-import-overlay'); if (old) old.remove();
+    const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop'; overlay.id = 'link-import-overlay';
+    overlay.innerHTML = `<section class="wardrobe-detail" style="max-width:380px;width:100%;height:min(86vh,640px);display:flex;flex-direction:column;gap:8px;overflow:hidden">
+      <div style="display:flex;align-items:center;gap:8px"><button type="button" data-li-back>← 返回</button><b style="flex:1;text-align:center">🔗 导入链接</b><button type="button" data-li-back aria-label="关闭">×</button></div>
+      <div style="flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;gap:8px;align-content:start">
+        <p style="margin:0;font-size:12px;color:#bdbdca">把角色链接粘贴到下面，可以带着卡名、标签等文字，一行一个或一大段都行。支持分享链接（<code>shareCode=…</code>）和 <code>roleId=数字</code> 链接。分享链接会在<b>你这个账号的聊天列表</b>里核对：聊过、能打开的算有效，聊天列表里没有的算无效。需要先在「角色卡」页扫描过一次。</p>
+        <textarea data-li-text rows="5" placeholder="例如：\n校园时刻【傲娇/毒舌】\nhttps://roludoc.com/chat?shareCode=…" style="width:100%;box-sizing:border-box;font-size:16px;resize:vertical"></textarea>
+        <div style="display:flex;gap:6px;align-items:center"><button type="button" data-li-run style="flex:1">开始识别</button><button type="button" data-li-stop style="display:none">停止</button></div>
+        <div data-li-progress style="display:none;height:6px;border-radius:4px;background:#ffffff1a;overflow:hidden"><div data-li-bar style="height:100%;width:0;background:#8b7cf6;transition:width .2s"></div></div>
+        <div data-li-status style="font-size:12px;color:#d6d0f0"></div>
+        <div data-li-result style="display:none;gap:6px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" data-li-pick-unfav>勾选未收藏的</button><button type="button" data-li-pick-all>全选</button><button type="button" data-li-pick-none>全不选</button></div>
+          <div data-li-list style="display:grid;gap:5px"></div>
+          <details data-li-bad-wrap style="font-size:12px"><summary style="cursor:pointer;color:var(--dim)" data-li-bad-sum></summary><div data-li-bad style="display:grid;gap:3px;margin-top:5px;overflow-wrap:anywhere"></div></details>
+        </div>
+      </div>
+      <div data-li-actions style="display:none;gap:6px;border-top:1px solid var(--border);padding-top:8px">
+        <details data-li-folder-wrap style="font-size:12px"><summary style="cursor:pointer;color:#d6d0f0" data-li-folder-sum>同时加入收藏夹：不加入（点开选择）</summary><div style="display:grid;gap:5px;margin-top:6px"><input data-li-folder-q type="search" placeholder="搜索收藏夹…" autocomplete="off" style="font-size:16px"><select data-li-folder><option value="">不加入收藏夹</option></select></div></details>
+        <button type="button" data-li-fav style="font-weight:700">⭐ 收藏选中的 0 个</button>
+      </div>
+    </section>`;
+    panel.appendChild(overlay);
+    const q = s => overlay.querySelector(s);
+    let running = false, stopFlag = false, rows = [];
+    const close = () => { if (running) { stopFlag = true; } overlay.remove(); };
+    overlay.querySelectorAll('[data-li-back]').forEach(b => b.onclick = close);
+    const linkOf = r => r.code ? `https://roludoc.com/chat?shareCode=${encodeURIComponent(r.code)}` : `https://chat.mufy.ai/chat?roleId=${encodeURIComponent(r.id)}`;
+    const tagOf = r => escapeHtml(r.label || r.code || r.id);
+    const knownFav = id => { const r = scannedRoles.find(x => String(x.id) === String(id)); return r ? Boolean(r.isFav) : undefined; };
+    const countSel = () => { const n = overlay.querySelectorAll('[data-li-check]:checked').length; q('[data-li-fav]').textContent = `⭐ 收藏选中的 ${n} 个`; q('[data-li-fav]').disabled = !n || running; };
+    const render = () => {
+      const good = rows.filter(r => r.state === 'valid'), bad = rows.filter(r => r.state === 'invalid'), fail = rows.filter(r => r.state === 'fail');
+      q('[data-li-list]').innerHTML = good.length ? good.map(r => `<label style="display:flex;align-items:center;gap:8px;padding:7px;border:1px solid #484454;border-radius:8px"><input type="checkbox" data-li-check="${escapeHtml(r.key)}" ${r.checked ? 'checked' : ''} style="width:20px;height:20px;flex:none"><span style="flex:1;min-width:0;overflow-wrap:anywhere"><b>${escapeHtml(r.name || r.label || `角色 ${r.id}`)}</b>${r.author ? `<small style="color:var(--dim)"> · ${escapeHtml(r.author)}</small>` : ''}${r.label && r.name && r.label !== r.name ? `<br><small style="color:#bdbdca">${escapeHtml(r.label)}</small>` : ''}<br><a href="${escapeHtml(linkOf(r))}" target="_blank" rel="noopener" style="font-size:11px;color:#a99cf5">打开 ↗</a></span>${r.matchBy === 'name' ? `<span style="flex:none;font-size:10px;padding:2px 6px;border-radius:999px;border:1px solid #8b7cf655;color:#c9c0ff" title="详情里没有分享码，按链接前的卡名对上的">按卡名${r.sameName > 1 ? `·同名${r.sameName}` : ''}</span>` : ''}${r.fav ? '<span style="flex:none;font-size:11px;padding:2px 7px;border-radius:999px;background:#f5c54222;color:#f5c542;border:1px solid #f5c54255">★ 已收藏</span>' : ''}</label>`).join('') : '<div style="font-size:12px;color:var(--dim)">没有有效的链接。</div>';
+      overlay.querySelectorAll('[data-li-check]').forEach(c => c.onchange = () => { const r = rows.find(x => x.key === c.dataset.liCheck); if (r) r.checked = c.checked; countSel(); });
+      q('[data-li-bad-wrap]').style.display = (bad.length || fail.length) ? '' : 'none';
+      q('[data-li-bad-sum]').textContent = `无效 ${bad.length} 个${fail.length ? `，读取失败 ${fail.length} 个` : ''}（点开查看）`;
+      q('[data-li-bad]').innerHTML = [...bad.map(r => `<div>❌ ${tagOf(r)}：${escapeHtml(r.reason || '已删除或不可见')}</div>`), ...fail.map(r => `<div>⚠️ ${tagOf(r)}：${escapeHtml(r.reason || '读取失败')}</div>`)].join('') + (fail.length && !running ? `<button type="button" data-li-retry style="margin-top:4px">重试读取失败的 ${fail.length} 个</button>` : '') + (!running && lastLinkImportDebug && lastLinkImportDebug.items ? `<button type="button" data-li-copydbg style="margin-top:4px">📋 复制识别详情（发给作者）</button>` : '');
+      const rt = q('[data-li-retry]'); if (rt) rt.onclick = () => check(fail);
+      const cd = q('[data-li-copydbg]'); if (cd) cd.onclick = async () => { const txt = JSON.stringify({ version: '4.3.7', ua: navigator.userAgent, detail: lastLinkImportDebug }, null, 1); try { await navigator.clipboard.writeText(txt); showToast('已复制，可以直接粘贴发给我。', 'ok'); } catch (_) { const ta = document.createElement('textarea'); ta.value = txt; ta.style.cssText = 'width:100%;height:120px;font-size:12px'; cd.after(ta); ta.select(); showToast('复制不了，已显示在下面，请长按全选复制。', 'err'); } };
+      q('[data-li-result]').style.display = 'grid'; q('[data-li-actions]').style.display = good.length ? 'grid' : 'none';
+      countSel();
+    };
+    // 把分享码对到聊天列表里的卡。
+    const matchShareRows = async shareRows => {
+      const dbg = lastLinkImportDebug; const pending = new Map(shareRows.map(r => [r.code, r]));
+      const take = (r, role, by) => { r.id = String(role.id); r.matchBy = by; pending.delete(r.code); };
+      const live = scannedRoles.filter(x => !roleIsDeleted(x));
+      for (const role of live) if (role.shareCode && pending.has(role.shareCode)) take(pending.get(role.shareCode), role, 'code');
+      dbg.chatList = live.length; dbg.localHits = shareRows.length - pending.size;
+      const unchecked = live.filter(x => !x.shareCode);
+      const nameScore = role => [...pending.values()].some(r => labelMatchesName(r.label, role.name)) ? 1 : 0;
+      const queue = unchecked.slice().sort((x, y) => nameScore(y) - nameScore(x));
+      let noField = false; try { noField = W.localStorage.getItem('mufycard_share_field_absent') === '1'; } catch (_) {}
+      if (noField && !live.some(x => x.shareCode)) queue.length = 0; // 之前确认过详情里没有分享码：直接按卡名对，不再逐张请求
+      const total = queue.length; let checked = 0, fieldSeen = live.some(x => x.shareCode), sawField = '';
+      const step = () => { q('[data-li-bar]').style.width = `${total ? Math.round(checked / total * 100) : 100}%`; q('[data-li-status]').textContent = `正在你的聊天列表里核对 ${checked}/${total} 张卡…（已对上 ${shareRows.length - pending.size}/${shareRows.length}）`; };
+      if (pending.size && queue.length) step();
+      const worker = async () => {
+        while (queue.length && pending.size && !stopFlag) {
+          if (checked >= 15 && !fieldSeen) break; // 角色详情里根本没有分享码：改用卡名对
+          const role = queue.shift();
+          for (let attempt = 0; attempt < 4; attempt++) {
+            try {
+              const raw = await apiRequest(`/api/characters/get?id=${encodeURIComponent(role.id)}`);
+              const d = raw?.data?.data || raw?.data || raw?.character || raw;
+              const sc = extractShareCodeFromDetail(d);
+              if (sc) { fieldSeen = true; role.shareCode = sc; if (!sawField) sawField = Object.keys(d || {}).filter(k => /share/i.test(k)).join(','); }
+              const text = JSON.stringify(raw || '');
+              for (const [code, r] of [...pending]) if (sc === code || text.includes(code)) take(r, role, 'code');
+              break;
+            } catch (e) {
+              const kind = classifyDetailError(String(e?.message || e));
+              if (kind === 'deleted') break;
+              if (kind === 'auth') { authToken = ''; scanStoredAuth(); }
+              if (attempt < 3) await sleep(kind === 'ratelimit' ? 3000 * (attempt + 1) : 800);
+            }
+          }
+          checked++; step(); await sleep(120);
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      dbg.checked = checked; dbg.detailHasShareCode = fieldSeen; dbg.shareField = sawField;
+      try { if (!fieldSeen && checked >= 15) W.localStorage.setItem('mufycard_share_field_absent', '1'); if (fieldSeen) W.localStorage.removeItem('mufycard_share_field_absent'); } catch (_) {}
+      if (fieldSeen) saveScanCacheSoon();
+      // 详情里没有分享码（或没核对完）：按链接前面的卡名在聊天列表里找。
+      for (const r of [...pending.values()]) {
+        const hits = live.filter(role => labelMatchesName(r.label, role.name));
+        if (hits.length) { take(r, hits[0], 'name'); r.sameName = hits.length; }
+      }
+      const finished = !stopFlag && (!queue.length || !fieldSeen);
+      for (const r of pending.values()) Object.assign(r, finished ? { state: 'invalid', reason: fieldSeen ? '这个账号的聊天列表里找不到（没聊过，或卡已失效）' : '聊天列表里没有同名的卡（网站的卡资料里不带分享码，只能按链接前的卡名找；如果卡名写得和网站上不一样也会找不到）' } : { state: 'fail', reason: '还没核对完（已停止），可以点「重试」继续' });
+      dbg.items = shareRows.map(r => ({ code: r.code, label: r.label, id: r.id || '', by: r.matchBy || '', state: r.state || '' }));
+    };
+    const check = async list => {
+      if (running || !list.length) return;
+      running = true; stopFlag = false; q('[data-li-run]').disabled = true; q('[data-li-stop]').style.display = ''; q('[data-li-progress]').style.display = '';
+      list.forEach(r => { if (r.state === 'fail') r.state = ''; });
+      const shares = list.filter(r => r.code && !r.id);
+      if (shares.length) await matchShareRows(shares);
+      let done = 0; const queue = list.filter(r => r.id && !r.state && !stopFlag); const total = queue.length;
+      const step = () => { q('[data-li-bar]').style.width = `${total ? Math.round(done / total * 100) : 100}%`; q('[data-li-status]').textContent = `正在检查链接是否正常 ${done}/${total}…`; };
+      if (total) step();
+      const worker = async () => {
+        while (queue.length && !stopFlag) {
+          const r = queue.shift();
+          for (let attempt = 0; attempt < 4; attempt++) {
+            try {
+              const info = linkDetailInfo(await apiRequest(`/api/characters/get?id=${encodeURIComponent(r.id)}`));
+              if (info.valid) { const kf = knownFav(r.id); Object.assign(r, { state: 'valid', name: info.name, author: info.author, fav: typeof info.fav === 'boolean' ? info.fav : Boolean(kf), reason: '' }); }
+              else Object.assign(r, { state: 'invalid', reason: info.why || '已删除或不可见' });
+              break;
+            } catch (e) {
+              const msg = String(e?.message || e).slice(0, 120); const kind = classifyDetailError(msg);
+              if (kind === 'deleted') { Object.assign(r, { state: 'invalid', reason: `已删除或不存在（网站返回：${msg.slice(0, 60)}）` }); break; }
+              if (kind === 'auth') { authToken = ''; scanStoredAuth(); }
+              Object.assign(r, { state: 'fail', reason: kind === 'ratelimit' ? '请求太频繁' : kind === 'auth' ? '登录凭证失效' : msg });
+              if (attempt < 3) await sleep(kind === 'ratelimit' ? 3000 * (attempt + 1) : 800);
+            }
+          }
+          done++; step(); await sleep(120);
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      running = false; q('[data-li-run]').disabled = false; q('[data-li-stop]').style.display = 'none';
+      if (!overlay.isConnected) return;
+      const good = rows.filter(r => r.state === 'valid');
+      q('[data-li-status]').textContent = `${stopFlag ? '已停止。' : '识别完成。'}共 ${rows.length} 个链接：有效 ${good.length} 个（其中已收藏 ${good.filter(r => r.fav).length} 个），无效 ${rows.filter(r => r.state === 'invalid').length} 个${rows.some(r => r.state === 'fail') ? `，没查完 ${rows.filter(r => r.state === 'fail').length} 个` : ''}。`;
+      render();
+    };
+    q('[data-li-run]').onclick = () => {
+      const links = extractLinksFromText(q('[data-li-text]').value);
+      if (!links.length) { q('[data-li-status]').textContent = '没找到角色链接（shareCode=… 或 roleId=…），请检查粘贴的内容。'; return; }
+      if (links.some(l => l.code) && !scannedRoles.some(r => !roleIsDeleted(r))) { q('[data-li-status]').textContent = '分享链接要在你的聊天列表里核对：请先到「角色卡」页扫描一次，再回来识别。'; return; }
+      lastLinkImportDebug = { at: new Date().toISOString() };
+      rows = links.map(l => ({ ...l, state: '', checked: false }));
+      q('[data-li-result]').style.display = 'none'; q('[data-li-actions]').style.display = 'none';
+      check(rows);
+    };
+    q('[data-li-stop]').onclick = () => { stopFlag = true; };
+    const setChecks = fn => { rows.filter(r => r.state === 'valid').forEach(r => { r.checked = fn(r); }); render(); };
+    q('[data-li-pick-unfav]').onclick = () => setChecks(r => !r.fav);
+    q('[data-li-pick-all]').onclick = () => setChecks(() => true);
+    q('[data-li-pick-none]').onclick = () => setChecks(() => false);
+    // 收藏夹下拉（可搜索）
+    let folders = []; const fsel = q('[data-li-folder]'), fq = q('[data-li-folder-q]');
+    const fillF = () => { const k = (fq.value || '').trim().toLowerCase(); const prev = fsel.value; const list = k ? folders.filter(f => String(f.name || '').toLowerCase().includes(k)) : folders; fsel.innerHTML = '<option value="">不加入收藏夹</option>' + list.map(f => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name || `收藏夹 ${f.id}`)}</option>`).join(''); if (list.some(f => String(f.id) === prev)) fsel.value = prev; else if (k && list.length === 1) fsel.value = String(list[0].id); };
+    const sumF = () => { q('[data-li-folder-sum]').textContent = `同时加入收藏夹：${fsel.value ? `「${fsel.selectedOptions[0]?.textContent || ''}」` : '不加入'}（点开选择）`; };
+    fq.addEventListener('input', () => { fillF(); sumF(); }); fsel.addEventListener('change', sumF);
+    requestFavoriteFolders().then(f => { folders = f || []; if (overlay.isConnected) fillF(); }).catch(() => {});
+    q('[data-li-fav]').onclick = async () => {
+      const picked = rows.filter(r => r.state === 'valid' && r.checked && r.id); if (!picked.length || running) return;
+      const folderId = fsel.value; const folderName = fsel.selectedOptions[0]?.textContent || '';
+      running = true; countSel(); q('[data-li-fav]').textContent = '正在收藏…';
+      let ok = 0, failed = 0;
+      for (const r of picked) {
+        if (!overlay.isConnected) break;
+        if (!r.fav) {
+          try { await apiRequest('/api/characters/follow', 'POST', { characterId: r.id, isFavorite: true }); r.fav = true; ok++; const known = scannedRoles.find(x => String(x.id) === String(r.id)); if (known) known.isFav = true; }
+          catch (e) { failed++; console.debug('[MufyCard] 导入链接收藏失败：', r.id, e); }
+          await sleep(150);
+        }
+        q('[data-li-status]').textContent = `正在收藏 ${ok + failed}/${picked.length}…`;
+      }
+      let folderMsg = '';
+      if (folderId) { try { await addCharactersToFavoriteFolder(folderId, picked.filter(r => r.fav).map(r => r.id)); folderMsg = `，并加入收藏夹「${folderName}」`; } catch (e) { folderMsg = `；加入收藏夹失败：${String(e?.message || e).slice(0, 60)}`; } }
+      running = false; picked.forEach(r => { if (r.fav) r.checked = false; });
+      if (!overlay.isConnected) return;
+      q('[data-li-status]').textContent = `完成：新收藏 ${ok} 个${failed ? `，失败 ${failed} 个（还勾着，可以再点一次）` : ''}${folderMsg}。角色卡列表点「更新当前状态」后会出现新收藏的卡。`;
+      render(); saveScanCacheSoon(); try { updateReport(); } catch (_) {}
+      showToast(`已收藏 ${ok} 个${failed ? `，失败 ${failed} 个` : ''}${folderMsg}`, failed ? 'err' : 'ok');
+    };
+    setTimeout(() => { try { q('[data-li-text]').focus(); } catch (_) {} }, 50);
+  }
+  function openDiagnosisDialog() {
+    const old = shadow.querySelector('#diag-overlay'); if (old) old.remove();
+    diagState.picked = []; diagState.query = '';
+    const overlay = document.createElement('div'); overlay.id = 'diag-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:12px;background:#000a;color:var(--fg);font-size:13px;';
+    const groupsHtml = DIAG_GROUPS.map(g => `<fieldset style="border:1px solid var(--border);border-radius:9px;padding:6px 8px;margin:0"><legend style="padding:0 4px;font-size:12px;color:#d2c9ff">${escapeHtml(g.group)} <button type="button" data-diag-all="${escapeHtml(g.group)}" style="padding:2px 7px;font-size:10px">全选</button></legend><div style="display:flex;flex-wrap:wrap;gap:4px 10px">${g.items.map(it => `<label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:3px 0"><input type="checkbox" data-diag-mod="${it[0]}" ${diagState.modules.has(it[0]) ? 'checked' : ''} style="width:16px;height:16px">${escapeHtml(it[1])}</label>`).join('')}</div></fieldset>`).join('');
+    overlay.innerHTML = `<section id="diag-root" class="wardrobe-detail" style="max-width:380px;width:100%;max-height:92vh;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;gap:9px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><button type="button" data-diag-back>← 返回</button><strong>🩺 诊断</strong><button type="button" data-diag-close>×</button></div>
+      <div style="font-size:11px;color:var(--dim);line-height:1.5">① 勾选出问题的模块 → ② 可以再挑出有问题的卡（可选，最多 3 张）→ ③ 点「开始诊断」。报告里不包含聊天内容和登录凭证。</div>
+      ${groupsHtml}
+      <div style="display:grid;gap:5px"><div style="font-size:12px">有问题的卡（可选）：</div><input data-diag-search type="search" autocomplete="off" placeholder="搜索所选模块里的卡名" style="font-size:16px;min-width:0"><div data-diag-picked style="display:flex;flex-wrap:wrap;gap:5px"></div><div data-diag-results style="display:grid;gap:4px;max-height:150px;overflow:auto"></div></div>
+      <input data-diag-contact type="text" autocomplete="email" placeholder="联系方式（可选）：邮箱或小红书号" style="font-size:16px;min-width:0">
+      <textarea data-diag-note placeholder="问题描述（可选，会一起发送）" style="width:100%;height:54px;box-sizing:border-box;font-size:16px;background:#15151b;color:var(--fg);border:1px solid var(--border);border-radius:7px;padding:6px 8px"></textarea>
+      <button type="button" data-diag-run style="padding:9px;font-size:13px;background:#51458f">开始诊断</button>
+      <div style="display:grid;gap:4px"><div style="height:8px;border-radius:4px;background:#ffffff14;overflow:hidden"><div data-diag-bar style="height:100%;width:0;background:#b7a1f2;transition:width .25s"></div></div><div data-diag-status style="font-size:11px;color:var(--dim)">还没开始</div></div>
+      <button type="button" data-diag-reopen style="display:none">查看诊断结果</button>
+      </section>
+      <div data-diag-resultbox style="display:none;position:fixed;inset:0;z-index:2147483647;align-items:center;justify-content:center;padding:14px;background:#000b">
+       <section id="diag-result-card" class="wardrobe-detail" style="max-width:360px;width:100%;max-height:88vh;overflow-y:auto;display:grid;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><button type="button" data-diag-result-back>← 返回</button><strong>✅ 诊断完成</strong><button type="button" data-diag-result-close>×</button></div>
+        <div style="font-size:11px;color:var(--dim);line-height:1.5">报告不会自动发送。点「一键复制」或「发送到邮箱」才会处理。报告里没有聊天内容和登录凭证。</div>
+        <textarea data-diag-result readonly style="width:100%;height:180px;box-sizing:border-box;font-size:11px;font-family:monospace;background:#15151b;color:var(--fg);border:1px solid var(--border);border-radius:7px"></textarea>
+        <div style="display:flex;gap:6px"><button type="button" data-diag-copy style="flex:1;padding:9px">一键复制</button><button type="button" data-diag-send style="flex:1;padding:9px">发送到邮箱</button></div>
+        <details style="font-size:11px"><summary style="cursor:pointer;color:var(--dim)">邮箱设置（一般不用改）</summary><div style="display:grid;gap:5px;margin-top:6px"><input data-diag-formspree type="url" placeholder="不填 = 默认直接发给作者；也可以换成自己的 Formspree 链接" style="font-size:16px;min-width:0"><input data-diag-email type="email" placeholder="（备用）收件邮箱：只有直接发送失败时才打开邮件 App" style="font-size:16px;min-width:0"></div></details>
+       </section>
+      </div>`;
+    shadow.appendChild(overlay);
+    const q = sel => overlay.querySelector(sel);
+    const ui = { contact: q('[data-diag-contact]'), reopen: q('[data-diag-reopen]'), note: q('[data-diag-note]'), run: q('[data-diag-run]'), bar: q('[data-diag-bar]'), status: q('[data-diag-status]'), result: q('[data-diag-result]'), resultBox: q('[data-diag-resultbox]'), send: q('[data-diag-send]'), formspree: q('[data-diag-formspree]'), email: q('[data-diag-email]') };
+    try { ui.formspree.value = W.localStorage.getItem(DIAG_FORMSPREE_KEY) || ''; ui.email.value = W.localStorage.getItem(DIAG_EMAIL_KEY) || ''; ui.contact.value = W.localStorage.getItem(DIAG_CONTACT_KEY) || ''; } catch (_) {}
+    ui.contact.addEventListener('change', () => { try { W.localStorage.setItem(DIAG_CONTACT_KEY, ui.contact.value.trim()); } catch (_) {} });
+    const close = () => { if (!diagState.running) overlay.remove(); };
+    q('[data-diag-close]').onclick = close;
+    q('[data-diag-back]').onclick = close;
+    q('[data-diag-result-back]').onclick = () => { ui.resultBox.style.display = 'none'; };
+    q('[data-diag-result-close]').onclick = () => { ui.resultBox.style.display = 'none'; close(); };
+    ui.reopen.onclick = () => { ui.resultBox.style.display = 'flex'; };
+    ui.resultBox.addEventListener('click', e => { if (e.target === ui.resultBox) ui.resultBox.style.display = 'none'; });
+    overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+    const renderPicker = () => {
+      const qq = diagState.query.trim().toLocaleLowerCase();
+      const pickedIds = new Set(diagState.picked.map(r => String(r.id)));
+      const pool = diagCandidateRoles().filter(r => !pickedIds.has(String(r.id)) && (!qq || String(r.name || '').toLocaleLowerCase().includes(qq) || String(r.id) === qq));
+      q('[data-diag-picked]').innerHTML = diagState.picked.map(r => `<button type="button" data-diag-unpick="${escapeHtml(r.id)}" style="padding:3px 8px;font-size:11px;background:#51458f">${escapeHtml(diagCut(r.name || r.id, 16))} ×</button>`).join('');
+      q('[data-diag-results]').innerHTML = diagState.picked.length >= 3 ? '<div style="font-size:11px;color:var(--dim)">最多选 3 张。</div>' : (pool.slice(0, 30).map(r => `<button type="button" data-diag-pick="${escapeHtml(r.id)}" style="text-align:left;font-size:12px;padding:5px 8px;overflow-wrap:anywhere">${escapeHtml(r.name || r.id)}${r.detailError ? ` <small style="color:#ff9aa8">${escapeHtml(diagCut(r.detailError, 20))}</small>` : ''}</button>`).join('') + (pool.length > 30 ? `<div style="font-size:11px;color:var(--dim)">还有 ${pool.length - 30} 张，请输入卡名缩小范围。</div>` : '') || `<div style="font-size:11px;color:var(--dim)">${scannedRoles.length ? '没有匹配的卡' : '还没有扫描过角色卡'}</div>`);
+    };
+    overlay.addEventListener('change', e => { const cb = e.target.closest('[data-diag-mod]'); if (!cb) return; cb.checked ? diagState.modules.add(cb.dataset.diagMod) : diagState.modules.delete(cb.dataset.diagMod); renderPicker(); });
+    overlay.addEventListener('click', e => {
+      const all = e.target.closest('[data-diag-all]'); if (all) { const g = DIAG_GROUPS.find(x => x.group === all.dataset.diagAll); const on = !g.items.every(it => diagState.modules.has(it[0])); for (const it of g.items) on ? diagState.modules.add(it[0]) : diagState.modules.delete(it[0]); overlay.querySelectorAll('[data-diag-mod]').forEach(cb => { cb.checked = diagState.modules.has(cb.dataset.diagMod); }); renderPicker(); return; }
+      const pick = e.target.closest('[data-diag-pick]'); if (pick) { const r = diagCandidateRoles().find(x => String(x.id) === pick.dataset.diagPick); if (r && diagState.picked.length < 3) diagState.picked.push(r); renderPicker(); return; }
+      const un = e.target.closest('[data-diag-unpick]'); if (un) { diagState.picked = diagState.picked.filter(x => String(x.id) !== un.dataset.diagUnpick); renderPicker(); }
+    });
+    const search = q('[data-diag-search]'); let composing = false;
+    search.addEventListener('compositionstart', () => { composing = true; });
+    search.addEventListener('compositionend', () => { composing = false; diagState.query = search.value; renderPicker(); });
+    search.addEventListener('input', () => { if (composing) return; diagState.query = search.value; renderPicker(); });
+    ui.run.onclick = () => { void runDiagnosis(ui); };
+    q('[data-diag-copy]').onclick = async () => { try { await copyText(diagState.report); showToast('诊断报告已复制。', 'ok'); } catch (_) { ui.result.focus(); ui.result.select(); showToast('请长按文字手动复制。', 'err'); } };
+    ui.send.onclick = () => { void sendDiagnosisEmail(ui); };
+    renderPicker();
+  }
   function renderArchivePage() {
     if (!listContainer) return;
     listContainer.classList.add('archive-list');
     const query = String(panel.querySelector('#archive-search')?.value || '').trim().toLocaleLowerCase();
-    const completedRoles = scannedRoles.filter(r => r._detailScanned);
+    const completedRoles = archiveRoleUniverse();
     if (!completedRoles.length) {
-      listContainer.innerHTML = '<div style="text-align:center;color:#8e8e9e;padding:24px 12px;font-size:12px;">角色详情每扫描完成一个，这里就会同步出现一个。当前还没有已完成详情扫描的角色。</div>';
+      listContainer.innerHTML = '<div style="text-align:center;color:#8e8e9e;padding:24px 12px;font-size:12px;">还没有聊过的角色卡。点上面的「扫描存档」读取聊天列表和存档（不需要先扫描角色卡）。</div>';
       return;
     }
-    const roles = completedRoles.filter(r => !query || String(r.name || '').toLocaleLowerCase().includes(query) || String(r.authorName || '').toLocaleLowerCase().includes(query));
+    const roles = archiveVisibleRoles();
     listContainer.innerHTML = '';
+    if (chatSearchState.box) listContainer.appendChild(chatSearchState.box);
     for (const role of roles) {
       const id = String(role.id);
       const cached = archiveCache.get(id);
@@ -3738,6 +5479,12 @@
       title.className = 'archive-role-title';
       title.textContent = role.name || '未命名角色';
       card.appendChild(title);
+      const archivesKnown = archiveCache.get(id);
+      if (Array.isArray(archivesKnown) || roundsJob.current === id) {
+        const line = document.createElement('div'); line.className = 'rounds-line';
+        line.textContent = roundsJob.current === id ? '正在读取存档…' : `存档 ${archivesKnown.length} 个`;
+        card.appendChild(line);
+      }
       const action = document.createElement('button');
       action.type = 'button';
       action.className = 'archive-action';
@@ -3831,6 +5578,7 @@
     roleName.className = 'role-name';
     roleName.textContent = role.name || '未命名';
     titleWrap.append(selectBox, roleName);
+
     top.appendChild(titleWrap);
     const favBtn = document.createElement('button');
     favBtn.type = 'button';
@@ -3853,7 +5601,8 @@
     const state = document.createElement('span');
     const status = role.linkStatus || 'unknown';
     state.className = `role-state ${status}`;
-    state.textContent = status === 'active' ? '链接正常' : status === 'deleted' ? '链接失效/可能已删除' : '状态待确认';
+    const staleNote = !role._detailScanned && role.detailError ? `（沿用上次结果；本次读取失败：${String(role.detailError).slice(0, 60)}）` : '';
+    state.textContent = status === 'active' ? `链接正常${staleNote}` : status === 'deleted' ? `链接失效/可能已删除${staleNote}` : `状态待确认：${String(role.detailError || '尚未读取详情，点「开始扫描」补扫').slice(0, 80)}`;
     row.appendChild(top);
     row.appendChild(meta);
     row.appendChild(state);
@@ -3867,10 +5616,6 @@
     const cached = archiveCache.get(id);
     if (Array.isArray(cached) && cached.length > 0) return true;
     if (Number(role.archiveCount) > 0 || role.hasArchives === true || role.hasArchive === true) return true;
-    // 存档缓存中有时使用 URL/roleId 作为键，额外按角色 ID 做一次保守匹配。
-    for (const [key, rows] of archiveCache.entries()) {
-      if (String(key) === id && Array.isArray(rows) && rows.length > 0) return true;
-    }
     return false;
   }
   function roleIsDeleted(role) {
@@ -4144,7 +5889,7 @@
     }catch(error){status.textContent=`扫描失败：${error?.message||error}`;console.warn('[MufyCard] 作者公开卡扫描失败',authorId,error);}
     list.addEventListener('change',e=>{if(e.target.matches('[data-author-card]'))updateCount();});
     overlay.querySelector('[data-select-all]').onclick=()=>{const boxes=[...list.querySelectorAll('[data-author-card]')],all=boxes.length&&boxes.every(x=>x.checked);boxes.forEach(x=>x.checked=!all);updateCount();};
-    favBtn.onclick=async()=>{const selected=[...list.querySelectorAll('[data-author-card]:checked')].map(x=>found[Number(x.dataset.authorCard)]).filter(Boolean);if(!selected.length)return;if(!confirm(`确定将 ${selected.length} 张「${authorName}」的公开角色卡加入网站收藏吗？`))return;favBtn.disabled=true;let ok=0,fail=0;for(let i=0;i<selected.length;i++){const r=selected[i];try{if(!r.isFav)await apiRequest('/api/characters/follow','POST',{characterId:r.id,isFavorite:true});r.isFav=true;const old=scannedRoles.find(x=>String(x.id)===r.id);if(old)old.isFav=true;else scannedRoles.push({...r,hasChatHistory:false,maskId:null,maskName:'无面具'});ok++;}catch(e){fail++;}if(i<selected.length-1)await sleep(160);}saveScanCache();updateReport();status.textContent=`收藏完成：成功 ${ok} 张${fail?`，失败 ${fail} 张`:''}。`;showToast(`作者公开卡收藏完成：成功 ${ok} 张${fail?`，失败 ${fail} 张`:''}`,fail?'err':'ok');favBtn.disabled=false;};
+    favBtn.onclick=async()=>{const selected=[...list.querySelectorAll('[data-author-card]:checked')].map(x=>found[Number(x.dataset.authorCard)]).filter(Boolean);if(!selected.length)return;if(!confirm(`确定将 ${selected.length} 张「${authorName}」的公开角色卡加入网站收藏吗？`))return;favBtn.disabled=true;let ok=0,fail=0;for(let i=0;i<selected.length;i++){const r=selected[i];try{if(!r.isFav)await apiRequest('/api/characters/follow','POST',{characterId:r.id,isFavorite:true});r.isFav=true;const old=scannedRoles.find(x=>String(x.id)===r.id);if(old)old.isFav=true;else scannedRoles.push({...r,hasChatHistory:false,maskId:null,maskName:'无面具',linkStatus:'active',_detailScanned:false});ok++;}catch(e){fail++;}if(i<selected.length-1)await sleep(160);}saveScanCache();updateReport();status.textContent=`收藏完成：成功 ${ok} 张${fail?`，失败 ${fail} 张`:''}。`;showToast(`作者公开卡收藏完成：成功 ${ok} 张${fail?`，失败 ${fail} 张`:''}`,fail?'err':'ok');favBtn.disabled=false;};
   }
 
   function updateChatHiButtonLabel() {
@@ -4365,7 +6110,9 @@
     set('count-fav', roles.filter(r => r.isFav && !roleIsDeleted(r)).length);
     set('count-unfav', roles.filter(r => !r.isFav && !roleIsDeleted(r) && roleHasChatHistory(r)).length);
     set('count-deleted', roles.filter(roleIsDeleted).length);
-    set('count-unknown', roles.filter(r => !roleIsDeleted(r) && (!r.linkStatus || r.linkStatus === 'unknown')).length);
+    const unknownN = roles.filter(r => !roleIsDeleted(r) && (!r.linkStatus || r.linkStatus === 'unknown')).length;
+    set('count-unknown', unknownN);
+    { const rp = panel?.querySelector('#btn-retry-pending'); if (rp) { rp.style.display = unknownN ? '' : 'none'; set('retry-pending-n', unknownN); } }
     set('count-authors', new Set(roles.filter(r => !roleIsDeleted(r)).map(r => String(r.authorName || '').trim()).filter(n => n && n !== '未知作者')).size);
     set('count-fav-unchatted', roles.filter(r => r.isFav && !roleIsDeleted(r) && !roleHasChatHistory(r)).length);
     set('count-fav-chatted', roles.filter(r => r.isFav && !roleIsDeleted(r) && roleHasChatHistory(r)).length);
@@ -4522,13 +6269,17 @@
     const targets = scannedRoles.filter(r => selectedRoleIds.has(String(r.id)) && !roleIsDeleted(r));
     if (!targets.length) { showToast('请先勾选要加入收藏夹的有效角色卡。', 'err'); return; }
     const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop';
-    overlay.innerHTML = `<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>加入收藏夹</strong><button type="button" data-close>×</button></div><div style="font-size:11px;color:var(--dim)">已选择 ${targets.length} 张有效角色卡。失效/已删除角色不会加入。</div><label>选择已有收藏夹<select id="target-folder-select"><option value="">正在读取收藏夹…</option></select></label><label>或新建收藏夹（填写名称）<input id="target-folder-name" type="text" maxlength="60" placeholder="例如：喜欢的作者 / 待体验角色"></label><div class="detail-actions"><button type="button" data-submit>确认加入</button><button type="button" data-cancel>取消</button></div></section>`;
+    overlay.innerHTML = `<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>加入收藏夹</strong><button type="button" data-close>×</button></div><div style="font-size:11px;color:var(--dim)">已选择 ${targets.length} 张有效角色卡。失效/已删除角色不会加入。</div><label>选择已有收藏夹<input id="target-folder-search" type="search" placeholder="搜索收藏夹名称…" autocomplete="off" style="margin-bottom:6px"><select id="target-folder-select"><option value="">正在读取收藏夹…</option></select></label><label>或新建收藏夹（填写名称）<input id="target-folder-name" type="text" maxlength="60" placeholder="例如：喜欢的作者 / 待体验角色"></label><div class="detail-actions"><button type="button" data-submit>确认加入</button><button type="button" data-cancel>取消</button></div></section>`;
     panel.appendChild(overlay);
     const close = () => overlay.remove();
     overlay.querySelector('[data-close]').onclick = close; overlay.querySelector('[data-cancel]').onclick = close;
     overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
     const select = overlay.querySelector('#target-folder-select');
-    (async () => { try { const folders = await requestFavoriteFolders(); select.innerHTML = '<option value="">请选择已有收藏夹</option>' + folders.map(f => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name || `收藏夹 ${f.id}`)}</option>`).join(''); } catch (e) { select.innerHTML = '<option value="">读取失败，可直接新建</option>'; showToast(`读取收藏夹失败：${e?.message || e}`, 'err'); } })();
+    // 4.3.3：已有收藏夹可搜索；只有一个匹配时自动选中。
+    let allFolders = []; const searchBox = overlay.querySelector('#target-folder-search');
+    const fillFolders = () => { const q = (searchBox.value || '').trim().toLowerCase(); const prev = select.value; const list = q ? allFolders.filter(f => String(f.name || `收藏夹 ${f.id}`).toLowerCase().includes(q)) : allFolders; select.innerHTML = `<option value="">${q ? (list.length ? `找到 ${list.length} 个，请选择` : '没有匹配的收藏夹') : '请选择已有收藏夹'}</option>` + list.map(f => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name || `收藏夹 ${f.id}`)}</option>`).join(''); if (list.some(f => String(f.id) === prev)) select.value = prev; else if (q && list.length === 1) select.value = String(list[0].id); };
+    searchBox.addEventListener('input', fillFolders);
+    (async () => { try { const folders = await requestFavoriteFolders(); allFolders = folders; fillFolders(); } catch (e) { select.innerHTML = '<option value="">读取失败，可直接新建</option>'; showToast(`读取收藏夹失败：${e?.message || e}`, 'err'); } })();
     overlay.querySelector('[data-submit]').onclick = async () => {
       const name = overlay.querySelector('#target-folder-name').value.trim();
       const folderId = select.value;
@@ -4590,6 +6341,122 @@
     return [];
   }
 
+  // ================= 4.2.7：收藏夹页面（搜索名字/卡片、删除） =================
+  // 删除接口（抓包确认）：DELETE /api/favorites/ ，请求内容 {"id": 收藏夹数字ID}，成功返回 {"success": true}。
+  let folderPageState = { folders: null, members: new Map(), loading: false, error: '', query: '', expanded: new Set() };
+  async function requestFavoriteFolderCharacters(folderId) {
+    const body = await apiRequest(`/api/favorites/?id=${encodeURIComponent(folderId)}`);
+    const data = body?.data ?? body;
+    const rows = [data?.characters, data?.data, data?.items, data?.list, data?.rows, body?.characters, body?.items, body?.list, body?.rows].find(Array.isArray) || [];
+    const known = new Map(scannedRoles.map(r => [String(r.id), r]));
+    const out = [], seen = new Set();
+    for (const item of rows) {
+      const id = String(item?.characterId ?? item?.characterID ?? item?.roleId ?? item?.id ?? item?.character?.id ?? item?.character?.characterId ?? '').trim();
+      if (!id || seen.has(id)) continue; seen.add(id);
+      const name = [item?.character?.name, item?.characterName, item?.name, item?.roleName, known.get(id)?.name].find(v => typeof v === 'string' && v.trim());
+      out.push({ id, name: name ? name.trim() : `角色 ${id}`, deleted: known.has(id) && roleIsDeleted(known.get(id)) });
+    }
+    return out;
+  }
+  function openFolderPage() { folderPageState.query = ''; folderPageState.expanded.clear(); const pg = panel.querySelector('#wardrobe-page'); if (pg) pg.innerHTML = ''; renderFolderPage(); if (!folderPageState.folders && !folderPageState.loading) void loadFolderPageData(); }
+  async function loadFolderPageData() {
+    folderPageState.loading = true; folderPageState.error = ''; renderFolderList();
+    try {
+      const folders = await requestFavoriteFolders();
+      folderPageState.folders = folders; folderPageState.members = new Map();
+      renderFolderList();
+      // 逐个读取收藏夹内容（同时最多 3 个），读完一个刷新一次，便于搜索里面的角色卡。
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < folders.length) {
+          const f = folders[cursor++];
+          try { folderPageState.members.set(String(f.id), await requestFavoriteFolderCharacters(f.id)); }
+          catch (e) { folderPageState.members.set(String(f.id), { error: e?.message || String(e) }); }
+          renderFolderList();
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+    } catch (e) { folderPageState.error = e?.message || String(e); }
+    finally { folderPageState.loading = false; renderFolderList(); }
+  }
+  async function deleteFavoriteFolder(folder) {
+    const members = folderPageState.members.get(String(folder.id));
+    const count = Array.isArray(members) ? members.length : null;
+    const label = folder.name || `收藏夹 ${folder.id}`;
+    if (!confirm(`确定删除收藏夹「${label}」吗？${count !== null ? `\n里面有 ${count} 张角色卡。` : ''}\n\n只删除这个收藏夹本身，角色卡仍保留在你的 Mufy 收藏里。此操作会真实修改网站数据，无法撤销。`)) return;
+    if (!confirm(`再次确认：删除收藏夹「${label}」？`)) return;
+    try {
+      const numericId = Number(folder.id);
+      const result = await apiRequest('/api/favorites/', 'DELETE', { id: Number.isFinite(numericId) ? numericId : folder.id });
+      if (result && typeof result === 'object' && result.success === false) throw new Error('网站返回删除未成功');
+      folderPageState.folders = (folderPageState.folders || []).filter(f => String(f.id) !== String(folder.id));
+      folderPageState.members.delete(String(folder.id));
+      renderFolderList();
+      showToast(`已删除收藏夹「${label}」。`, 'ok');
+    } catch (e) {
+      showToast(`删除失败：${e?.message || e}`, 'err');
+    }
+  }
+  function renderFolderPage() {
+    const page = panel.querySelector('#wardrobe-page');
+    ['roles-toolbar', 'archive-toolbar', 'mask-toolbar', 'list-container'].forEach(id => { const el = panel.querySelector('#' + id); if (el) el.style.display = 'none'; });
+    panel.querySelector('#more-page').classList.remove('active'); page.classList.add('active');
+    panel.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.id === 'tab-more'));
+    const st = folderPageState;
+    // 搜索框只建一次；之后只刷新列表，iOS/安卓输入时键盘不会被收起。
+    if (!page.querySelector('#folder-page-root')) {
+      page.innerHTML = `<div id="folder-page-root" style="display:contents"><div class="wardrobe-head"><button id="folder-back" type="button">← 返回</button><strong>📁 收藏夹</strong><button id="folder-refresh" type="button">刷新</button></div>
+        <div class="wardrobe-tools"><input id="folder-search" type="search" enterkeyhint="search" autocomplete="off" placeholder="搜索收藏夹名字或角色卡名字" style="flex:1;min-width:0;font-size:16px"></div>
+        <div style="flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch"><div id="folder-status" style="padding:2px 10px 6px;font-size:11px;color:var(--dim)"></div><div id="folder-list" style="display:grid;gap:7px;padding:0 8px 12px"></div></div></div>`;
+      page.querySelector('#folder-back').onclick = showMorePage;
+      page.querySelector('#folder-refresh').onclick = () => { if (!st.loading) void loadFolderPageData(); };
+      const search = page.querySelector('#folder-search');
+      search.value = st.query;
+      let composing = false; // 中文拼音输入中不刷新
+      search.addEventListener('compositionstart', () => { composing = true; });
+      search.addEventListener('compositionend', () => { composing = false; st.query = search.value; renderFolderList(); });
+      search.addEventListener('input', () => { if (composing) return; st.query = search.value; renderFolderList(); });
+      const list = page.querySelector('#folder-list');
+      list.addEventListener('click', e => {
+        const t = e.target.closest('[data-folder-toggle],[data-folder-delete]'); if (!t) return;
+        if (t.dataset.folderToggle) { const id = t.dataset.folderToggle; st.expanded.has(id) ? st.expanded.delete(id) : st.expanded.add(id); renderFolderList(); }
+        else { const f = (st.folders || []).find(x => String(x.id) === t.dataset.folderDelete); if (f) void deleteFavoriteFolder(f); }
+      });
+    }
+    renderFolderList();
+  }
+  function renderFolderList() {
+    const page = panel.querySelector('#wardrobe-page');
+    const list = page.querySelector('#folder-list'), status = page.querySelector('#folder-status'), refresh = page.querySelector('#folder-refresh');
+    if (!list) return;
+    const st = folderPageState, q = st.query.trim().toLocaleLowerCase();
+    const folders = st.folders || [];
+    const rows = [];
+    for (const f of folders) {
+      const members = st.members.get(String(f.id));
+      const all = Array.isArray(members) ? members : [];
+      const nameHit = !q || String(f.name || '').toLocaleLowerCase().includes(q);
+      const cardHits = q ? all.filter(m => m.name.toLocaleLowerCase().includes(q) || m.id === q) : [];
+      if (!nameHit && !cardHits.length) continue;
+      rows.push({ f, members, all, nameHit, cardHits });
+    }
+    const pending = folders.filter(f => !st.members.has(String(f.id))).length;
+    const hl = text => { text = String(text); if (!q) return escapeHtml(text); const i = text.toLocaleLowerCase().indexOf(q); if (i < 0) return escapeHtml(text); return escapeHtml(text.slice(0, i)) + '<mark>' + escapeHtml(text.slice(i, i + q.length)) + '</mark>' + escapeHtml(text.slice(i + q.length)); };
+    refresh.disabled = st.loading; refresh.textContent = st.loading ? '读取中…' : '刷新';
+    status.innerHTML = st.error ? `<span style="color:#ff9aa8">读取失败：${escapeHtml(st.error)}</span>` : st.folders ? `共 ${folders.length} 个收藏夹${pending ? `，还有 ${pending} 个正在读取内容（读完才能搜到里面的卡）` : ''}${q ? `；匹配 ${rows.length} 个` : ''}` : '正在读取收藏夹…';
+    list.innerHTML = rows.map(({ f, members, all, nameHit, cardHits }) => {
+      const id = String(f.id); const open = st.expanded.has(id) || (q && cardHits.length > 0);
+      const shown = q && !nameHit ? cardHits : all;
+      const countText = Array.isArray(members) ? `${all.length} 张` : members?.error ? '读取失败' : '读取中…';
+      return `<section style="border:1px solid var(--border);border-radius:9px;background:#ffffff06;overflow:hidden">
+        <div style="display:flex;align-items:center;gap:6px;padding:8px">
+          <button type="button" data-folder-toggle="${escapeHtml(id)}" style="flex:1;min-width:0;text-align:left;background:transparent;border:0;color:var(--fg);padding:4px 0;font-size:13px;overflow-wrap:anywhere">${open ? '▾' : '▸'} ${hl(f.name || `收藏夹 ${id}`)} <small style="color:var(--dim)">(${countText}${q && cardHits.length ? `，匹配 ${cardHits.length}` : ''})</small></button>
+          <button type="button" data-folder-delete="${escapeHtml(id)}" style="flex:0 0 auto">删除</button>
+        </div>
+        ${open ? `<div style="border-top:1px solid var(--border);padding:4px 8px 8px;display:grid;gap:3px">${shown.length ? shown.map(m => `<a href="${escapeHtml(new URL(`/chat?roleId=${encodeURIComponent(m.id)}`, location.origin).href)}" style="color:${m.deleted ? '#ff9aa8' : 'var(--fg)'};font-size:12px;text-decoration:none;padding:5px 2px;overflow-wrap:anywhere">${hl(m.name)}${m.deleted ? '（已失效）' : ''}</a>`).join('') : `<div style="font-size:12px;color:var(--dim)">${members?.error ? escapeHtml(members.error) : Array.isArray(members) ? '这个收藏夹是空的' : '正在读取…'}</div>`}</div>` : ''}
+      </section>`;
+    }).join('') || (st.folders ? `<div style="text-align:center;color:var(--dim);padding:24px;font-size:12px">${q ? '没有匹配的收藏夹或角色卡' : '还没有收藏夹'}</div>` : '');
+  }
   async function requestFavoriteFolders() {
     const folders = [];
     const pageSize = 20;
@@ -4625,7 +6492,7 @@
     return new Set(rows.map(item => String(item?.characterId ?? item?.characterID ?? item?.roleId ?? item?.id ?? item?.character?.id ?? item?.character?.characterId ?? '').trim()).filter(Boolean));
   }
 
-  async function discoverDeletedCardsFromFolders(existingRoles) {
+  async function discoverDeletedCardsFromFolders(existingRoles, knownRoles = new Map()) {
     // 只从网站仍保留的自建收藏夹成员关系中寻找缺失角色；逐个确认详情接口，避免把普通缺失项误判为删除。
     const existingIds = new Set(existingRoles.map(role => String(role.id)));
     const candidates = new Map();
@@ -4652,6 +6519,9 @@
     }
     const deleted = [];
     for (const candidate of candidates.values()) {
+      // 上次已确认删除的卡不再重复请求详情（以前每次扫描都会重查一遍，浪费时间）。
+      const known = knownRoles.get(candidate.id);
+      if (known && known.linkStatus === 'deleted') { deleted.push({ ...known, _detailScanned: true }); continue; }
       try {
         const detail = await apiRequest(`/api/characters/get?id=${encodeURIComponent(candidate.id)}`);
         const looksLikeCharacter = Boolean(detail && typeof detail === 'object' && !Array.isArray(detail) &&
@@ -4779,8 +6649,9 @@
     if (!document.body) return setTimeout(boot, 300);
     await loadScanCache();
     await loadArchiveCache();
-    for (const role of scannedRoles) { const cached = archiveCache.get(String(role.id)); if (Array.isArray(cached) && cached.length) { role.hasChatHistory = true; role.archiveCount = cached.length; } }
-    if (scannedRoles.length) await saveScanCache();
+    let bootChanged = false;
+    for (const role of scannedRoles) { const cached = archiveCache.get(String(role.id)); if (Array.isArray(cached) && cached.length && (role.hasChatHistory !== true || role.archiveCount !== cached.length)) { role.hasChatHistory = true; role.archiveCount = cached.length; bootChanged = true; } }
+    if (scannedRoles.length && bootChanged) await saveScanCache();
     // 只有确认最新扫描快照已写入 GM 独立存储后，才清理网页 localStorage 中重复的大体积旧快照；绝不删除唯一副本。
     try {
       let gmSnapshot=null;
@@ -4796,10 +6667,12 @@
     await Promise.all(persistentKeys.map(restorePageKeyFromScriptStorage));
     // 恢复到 localStorage 后同步刷新内存态，避免页面初始化早于数据恢复而显示空列表。
     try{const raw=W.localStorage.getItem('mufycard_stickers_v1');const value=raw?JSON.parse(raw):null;if(value&&Array.isArray(value.categories)&&Array.isArray(value.items))stickerData=value;}catch(_){}
-    try{noteItems=await readNotesPersistent();if(noteItems.length){const raw=JSON.stringify(noteItems);try{W.localStorage.setItem(NOTES_KEY,raw);}catch(_){}try{if(typeof GM!=='undefined'&&typeof GM.setValue==='function')await GM.setValue(NOTES_KEY,raw);else if(typeof GM_setValue==='function')await GM_setValue(NOTES_KEY,raw);}catch(e){console.debug('[MufyCard] 备忘录恢复回写失败',e);}}}catch(e){console.warn('[MufyCard] 备忘录恢复失败',e);}
+    try{noteItems=await readNotesPersistent();if(noteItems.length){writeListRecord(NOTES_KEY,noteItems).catch(e=>console.warn('[MufyCard] 备忘录 IndexedDB 回写失败',e));const raw=JSON.stringify(noteItems);try{W.localStorage.setItem(NOTES_KEY,raw);}catch(_){}try{if(typeof GM!=='undefined'&&typeof GM.setValue==='function')await GM.setValue(NOTES_KEY,raw);else if(typeof GM_setValue==='function')await GM_setValue(NOTES_KEY,raw);}catch(e){console.debug('[MufyCard] 备忘录恢复回写失败',e);}}}catch(e){console.warn('[MufyCard] 备忘录恢复失败',e);}
     await Promise.all(persistentKeys.map(migratePageKeyToScriptStorage));
     await loadCommandItemsPersistent();
     await initUI();
+    initChatTools();
+    try { if (W.sessionStorage.getItem(AUTO_FULL_SCAN_KEY) === '1') { W.sessionStorage.removeItem(AUTO_FULL_SCAN_KEY); setTimeout(() => { if (!scanRunning) runScan(true); }, 1500); } } catch (_) {}
     updateReport();
     if (scannedRoles.length) {
       renderFilteredRoles();
@@ -4813,6 +6686,7 @@
     if (resume) {
       // 页面刷新或跳转时绝不自动续扫，也不弹窗。用户需要时可手动点击「继续扫描」。
       updateStatus('检测到上次未完成的扫描进度；如需继续，请手动点击「继续扫描」。');
+      const scanButton = panel.querySelector('#btn-scan'); if (scanButton && !scanRunning) scanButton.textContent = '继续扫描';
     }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
