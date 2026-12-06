@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         MufyCard 4.3.7
+// @name         MufyCard 4.4.0
 // @namespace    local.mufy.custom.scanner
-// @version      4.3.7
-// @description  MufyCard 4.3.7 
+// @version      4.4.0
+// @description  MufyCard 4.4.0：找卡扫描、存档、面具、衣柜、音乐、收藏夹；新增面板主题（磨砂 / 终端）、相识纪念日（一起听歌 + 倒数日）、心动语录、今天聊谁、聊天皮肤、睡前模式、按链接找作者
 // @updateURL    https://raw.githubusercontent.com/tengbei161-dev/Mufycard-update/refs/heads/main/MufyCard_4_1.meta.js
 // @downloadURL  https://raw.githubusercontent.com/tengbei161-dev/Mufycard-update/refs/heads/main/MufyCard_4_1.user.js
 // @match        https://chat.mufy.ai/*
@@ -39,33 +39,63 @@
       const url = new URL(String(requestUrl || ''), location.href);
       if (url.origin !== location.origin || !/(?:^|\/)api(?:\/|$)/i.test(url.pathname)) return;
       const candidate = new W.Headers(headers || {}).get('authorization') || '';
-      if (/^Bearer\s+\S+/i.test(candidate)) authToken = candidate;
+      // 网站自己用的凭证一定是最新的：直接换上（除非它明显比手上的更早过期）。
+      if (/^Bearer\s+\S+/i.test(candidate) && candidate !== authToken) { const ce = jwtExpMs(candidate), oe = jwtExpMs(authToken); if (!oe || !ce || ce >= oe || tokenLooksExpired(authToken)) authToken = candidate; }
     } catch (_) {}
   }
 
-  function scanStoredAuth() {
-    if (authToken) return authToken;
-    const storages = [];
+  // 4.3.9：登录凭证会过期，网站自己会换新的。以前脚本拿到一个就一直用到失败，聊久了就要手动重新提取。
+  // 现在：读出凭证的到期时间；快过期或被拒绝时，自动从网站存储里找最新的那个；网站自己发请求时也会顺手更新。
+  let authRefreshCount = 0;
+  function jwtExpMs(token) {
+    try { const part = String(token || '').replace(/^Bearer\s+/i, '').split('.')[1]; if (!part) return 0; const json = JSON.parse(decodeURIComponent(escape(atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='))))); return Number(json.exp) > 0 ? Number(json.exp) * 1000 : 0; } catch (_) { return 0; }
+  }
+  function tokenLooksExpired(token, marginMs = 30000) { const exp = jwtExpMs(token); return exp > 0 && exp - marginMs < Date.now(); }
+  function readStorageTokens() {
+    const found = []; const storages = [];
     try { if (W.localStorage) storages.push(W.localStorage); } catch (_) {}
     try { if (W.sessionStorage) storages.push(W.sessionStorage); } catch (_) {}
     for (const storage of storages) {
       try {
         for (let i = 0; i < storage.length; i++) {
           const key = String(storage.key(i) || '');
-          if (!/(token|authorization|access.?token|jwt)/i.test(key)) continue;
+          if (!/(token|authorization|access.?token|jwt|auth)/i.test(key) || /refresh/i.test(key) || /^mufycard/i.test(key)) continue;
           const rawValue = String(storage.getItem(key) || '').replace(/^"|"$/g, '');
-          let nestedValue = '';
-          try {
-            const parsed = JSON.parse(rawValue);
-            nestedValue = String(parsed?.accessToken || parsed?.access_token || parsed?.token || parsed?.authorization || '');
-          } catch (_) {}
-          const value = nestedValue || rawValue;
-          const candidate = /^Bearer\s+\S+/i.test(value)
-            ? value
-            : (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value) ? `Bearer ${value}` : '');
-          if (candidate) { authToken = candidate; return authToken; }
+          const values = [rawValue];
+          try { const parsed = JSON.parse(rawValue); for (const k of ['accessToken', 'access_token', 'token', 'authorization', 'jwt']) if (parsed && typeof parsed[k] === 'string') values.unshift(parsed[k]); if (parsed?.state) for (const k of ['accessToken', 'access_token', 'token']) if (typeof parsed.state[k] === 'string') values.unshift(parsed.state[k]); } catch (_) {}
+          for (const value of values) {
+            const candidate = /^Bearer\s+\S+/i.test(value) ? value : (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value) ? `Bearer ${value}` : '');
+            if (candidate) found.push(candidate);
+          }
         }
       } catch (_) {}
+    }
+    return found;
+  }
+  // 选「还没过期、到期最晚」的凭证；都看不出到期时间时用第一个。
+  function bestStoredToken(exclude = '') {
+    const list = readStorageTokens().filter(t => t !== exclude);
+    if (!list.length) return '';
+    const scored = list.map(t => ({ t, exp: jwtExpMs(t) }));
+    const alive = scored.filter(x => !x.exp || x.exp - 30000 > Date.now());
+    const pool = alive.length ? alive : scored;
+    pool.sort((x, y) => (y.exp || 0) - (x.exp || 0));
+    return pool[0].t;
+  }
+  function scanStoredAuth() {
+    if (authToken && !tokenLooksExpired(authToken)) return authToken;
+    const fresh = bestStoredToken();
+    if (fresh) { authToken = fresh; return authToken; }
+    return authToken || '';
+  }
+  // 凭证被拒绝后，等网站自己换新凭证（最多几秒），拿到和刚才不一样的就用。
+  async function waitForNewToken(oldToken, ms = 6000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      const t = bestStoredToken(oldToken);
+      if (t && t !== oldToken && !tokenLooksExpired(t, 0)) return t;
+      if (authToken && authToken !== oldToken && !tokenLooksExpired(authToken, 0)) return authToken;
+      await new Promise(r => setTimeout(r, 500));
     }
     return '';
   }
@@ -106,24 +136,34 @@
     }
   } catch (_) {}
 
-  async function apiRequest(path, method = 'GET', body = null) {
+  async function apiRequest(path, method = 'GET', body = null, opts = {}) {
     // 每次操作前重新检查网站存储；避免脚本启动时还没有登录令牌。
     scanStoredAuth();
     const url = new URL(path, location.origin);
     const requestBody = body ? JSON.stringify(body) : undefined;
+    // 4.3.8：请求超时。手机网络或切后台时，偶尔有请求一直没有回应，以前会让扫描永远卡在最后几张卡。
+    const API_TIMEOUT_MS = Number(opts?.timeoutMs) > 0 ? Number(opts.timeoutMs) : 20000;
     const send = (token) => {
       const headers = { Accept: 'application/json' };
       if (token) headers.Authorization = token;
       if (body) headers['Content-Type'] = 'application/json';
-      return originalFetch(url.href, { method, headers, credentials: 'include', body: requestBody });
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      let timer = 0;
+      const req = originalFetch(url.href, { method, headers, credentials: 'include', body: requestBody, ...(ctrl ? { signal: ctrl.signal } : {}) });
+      const timeout = new Promise((_, reject) => { timer = setTimeout(() => { try { ctrl && ctrl.abort(); } catch (_) {} reject(new Error(`请求超时（${API_TIMEOUT_MS / 1000} 秒没有回应）`)); }, API_TIMEOUT_MS); });
+      return Promise.race([req, timeout]).then(r => { clearTimeout(timer); return r; }, e => { clearTimeout(timer); if (e && e.name === 'AbortError') throw new Error(`请求超时（${API_TIMEOUT_MS / 1000} 秒没有回应）`); throw e; });
     };
     let resp = await send(authToken);
-    // 旧令牌可能已经过期；清除后再尝试一次网站 Cookie 会话。
-    if (resp.status === 401 && authToken) {
-      authToken = '';
-      resp = await send('');
+    // 凭证被拒：先换网站存储里更新的凭证；没有的话等几秒让网站自己换新；最后再试一次只用 Cookie。
+    if (resp.status === 401) {
+      const rejected = authToken; authToken = '';
+      let next = bestStoredToken(rejected);
+      if (!next || tokenLooksExpired(next, 0)) next = await waitForNewToken(rejected);
+      if (next) { authToken = next; resp = await send(next); }
+      if (resp.status === 401) { authToken = ''; resp = await send(''); }
+      if (resp.ok) { try { authRefreshCount++; } catch (_) {} }
     }
-    const responseText = await resp.text();
+    const responseText = await Promise.race([resp.text(), new Promise((_, reject) => setTimeout(() => reject(new Error('请求超时（读取回应超过 20 秒）')), 20000))]);
     let json = null;
     try { json = responseText ? JSON.parse(responseText) : null; } catch (_) {}
     if (!resp.ok) {
@@ -214,6 +254,25 @@
     #wardrobe-page { display:none; flex:1; min-height:0; overflow:hidden; flex-direction:column; }
     #wardrobe-page.active { display:flex; }
     .wardrobe-detail button:disabled{opacity:.3;cursor:default}
+    /* 4.3.8 第三版：聊天辅助统一排版——标题 15px、说明 12px、正文/按钮 13px；输入框保持 16px（iOS 小于 16px 会自动放大页面） */
+    #chat-assist-root section{font-size:13px!important;line-height:1.5}
+    #chat-assist-root section > strong:first-child{font-size:15px!important;font-weight:800;display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;-webkit-user-select:none}
+    #chat-assist-root section > strong:first-child::after{content:'▾';margin-left:auto;font-size:13px;color:var(--dim);transition:transform .2s}
+    #chat-assist-root section.ca-collapsed > strong:first-child::after{transform:rotate(-90deg)}
+    #chat-assist-root section.ca-collapsed > :not(strong:first-child){display:none!important}
+    #chat-assist-root section > strong:first-child small{font-size:11px!important;font-weight:400}
+    #chat-assist-root section small{font-size:12px!important;line-height:1.55;color:var(--dim)}
+    #chat-assist-root section label, #chat-assist-root section label span{font-size:13px!important}
+    #chat-assist-root section button{font-size:13px!important}
+    #chat-assist-root select, #chat-assist-root input[type=time], #chat-assist-root input[type=url], #chat-assist-root input[type=text], #chat-assist-root input[type=search], #chat-assist-root input:not([type]){font-size:16px!important;height:38px;padding:0 10px!important;box-sizing:border-box;background:#1b1a22!important;color:#f2efff!important;-webkit-text-fill-color:#f2efff!important;border:1px solid var(--border)!important;border-radius:8px!important;color-scheme:dark;min-width:0}
+    #chat-assist-root input[type=time]{flex:1 1 0;width:0;min-width:0;padding:0 6px!important}
+    #chat-assist-root input[type=time]::-webkit-calendar-picker-indicator{filter:invert(1);opacity:.8}
+    #chat-assist-root input::placeholder{color:#8c87a3!important;-webkit-text-fill-color:#8c87a3!important}
+    #skin-overlay input[type=checkbox], #quotes-overlay input[type=checkbox]{width:18px!important;height:18px!important;flex:0 0 18px!important;margin:0!important}
+    #draw-overlay [data-dr-face], #draw-overlay [data-dr-face] *{color:#2b2350!important;-webkit-text-fill-color:#2b2350!important}
+    #draw-overlay [data-dr-face] .dr-sub{color:#6a5fae!important;-webkit-text-fill-color:#6a5fae!important}
+    #chat-assist-root select,#music-scope{background:#1b1a22;color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:6px 8px;color-scheme:dark}
+    #chat-assist-root input[type=range]{width:100%;accent-color:#8b7cf6}
     .drag-handle{flex:none;width:34px;height:34px;display:flex;align-items:center;justify-content:center;font-size:20px;color:#bdb6d6;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;border-radius:8px}
     .drag-handle:active{background:#ffffff14;cursor:grabbing}
     [data-sort-row].sort-dragging{position:relative;z-index:5;background:#3a3550;box-shadow:0 6px 18px #0009;opacity:.95}
@@ -257,14 +316,22 @@
     .wardrobe-card .wardrobe-desc { color:var(--dim); font-size:11px; line-height:1.35; height:2.7em; overflow:hidden; margin-top:4px; overflow-wrap:anywhere; }
     .wardrobe-card .wardrobe-copy { display:block; width:100%; margin-top:4px; padding:3px 7px; border:0 !important; background:transparent !important; box-shadow:none !important; color:#aaa4c8 !important; font-size:10px; }
     /* 4.2.7：收藏夹页、聊天辅助页的按钮与输入框（与其他页面一致的深色样式） */
-    #diag-result-card button, #diag-root button, #chat-assist-root button, #folder-list button, #chat-tools-dialog button { border:1px solid #514b7d; border-radius:7px; padding:7px 10px; background:#302a48; color:#f2efff; font-size:12px; cursor:pointer; -webkit-appearance:none; appearance:none; }
-    #chat-assist-root button:disabled, #folder-list button:disabled { opacity:.45; cursor:default; }
+    #diag-result-card button, #diag-root button, #chat-assist-root button, #folder-list button, #folder-multibar button, #folder-status button, #link-only-bar button, #chat-tools-dialog button { border:1px solid #514b7d; border-radius:7px; padding:7px 10px; background:#302a48; color:#f2efff; font-size:12px; cursor:pointer; -webkit-appearance:none; appearance:none; }
+    #chat-assist-root button:disabled, #folder-list button:disabled, #folder-multibar button:disabled, #folder-status button:disabled, #link-only-bar button:disabled { opacity:.45; cursor:default; }
     #diag-result-card input[type=url], #diag-result-card input[type=email], #diag-root input[type=search], #diag-root input[type=url], #diag-root input[type=email], #chat-assist-root input[type=search], #chat-assist-root input[type=url], #folder-search { box-sizing:border-box; border:1px solid var(--border); border-radius:7px; padding:7px 9px; background:#15151b; color:var(--fg); -webkit-appearance:none; appearance:none; }
     #chat-assist-root input::placeholder, #folder-search::placeholder { color:var(--dim); }
     #folder-list mark { background:#b7a1f2; color:#1a1530; border-radius:3px; padding:0 1px; }
     #folder-list a:active, #chat-assist-root button:active { background:#51458f; }
     .wardrobe-detail-backdrop { position:absolute; inset:0; z-index:5; display:flex; align-items:center; justify-content:center; padding:14px; background:#0009; }
     .wardrobe-detail { width:100%; max-height:90%; overflow:auto; border:1px solid var(--border); border-radius:14px; background:#202027; box-shadow:0 12px 36px #0009; padding:10px; }
+    /* 4.4.0：面板里弹出的所有窗口都卡在面板里面——最高就是面板的高度，放不下的部分在窗口里面滑动，不会跟着内容撑出去 */
+    /* 4.4.0：所有弹窗标题栏——左右两栏一样宽，标题（连同前面的 emoji）永远在正中间 */
+    .mc-dhead { display:grid; grid-template-columns:1fr minmax(0,auto) 1fr; align-items:center; gap:6px; }
+    .mc-dhead > :first-child { justify-self:start; } .mc-dhead > :last-child { justify-self:end; }
+    .mc-dhead > .mc-dt { text-align:center; font-size:15px; font-weight:600; line-height:1.35; overflow-wrap:anywhere; min-width:0; }
+    .mc-dhead > button { min-width:34px; height:32px; padding:0 8px; display:flex; align-items:center; justify-content:center; }
+    .wardrobe-detail-backdrop { overflow:hidden; }
+    .wardrobe-detail-backdrop > .wardrobe-detail, .wardrobe-detail-backdrop > section, .mask-modal > .mask-form { max-height:100% !important; min-height:0; overflow-y:auto !important; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; box-sizing:border-box; }
     .author-organizer-box { max-height:90%; display:flex; flex-direction:column; overflow:auto; gap:7px; }
     .author-organizer-head,.author-organizer-controls,.author-organizer-footer { flex:0 0 auto; }
     .author-organizer-list { flex:1 1 auto; min-height:60px; overflow:auto; overscroll-behavior:contain; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
@@ -974,10 +1041,562 @@
     chatBgStyleEl.textContent = `.mufycard-chat-bg{background-image:${cssUrl(value)}!important;background-size:cover!important;background-position:center center!important;background-repeat:no-repeat!important;}`;
     el.classList.add('mufycard-chat-bg');
   }
+
+  // ================= 4.3.8：聊天字体（字体样式、导入字体、字号、行距、字色） =================
+  // 只作用在聊天消息区域（不改输入框和按钮）。导入的字体用 FontFace 直接从文件数据加载，不受网站字体链接限制。
+  const CHAT_FONT_KEY = 'mufycard_chat_font_v1', CHAT_FONT_FILE_KEY = 'mufycard_chat_font_file_v1', CHAT_FONT_FAMILY = 'MufyCardChatFont';
+  const CHAT_FONT_PRESETS = [
+    ['', '默认（网站原字体）'],
+    ['sans', '黑体 / 无衬线'],
+    ['serif', '宋体 / 衬线'],
+    ['kai', '楷体'],
+    ['round', '圆体'],
+    ['fangsong', '仿宋'],
+    ['mono', '等宽'],
+    ['custom', '导入的字体'],
+  ];
+  const CHAT_FONT_STACKS = {
+    sans: '"PingFang SC","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei","Heiti SC",sans-serif',
+    serif: '"Songti SC","Noto Serif CJK SC","Source Han Serif SC","SimSun","STSong",serif',
+    kai: '"Kaiti SC","STKaiti","KaiTi","楷体","BiauKai",serif',
+    round: '"Yuanti SC","PingFang SC Rounded","Varela Round","HYQiHei","Noto Sans CJK SC",sans-serif',
+    fangsong: '"STFangsong","FangSong","仿宋",serif',
+    mono: '"SF Mono","Menlo","Roboto Mono","Noto Sans Mono CJK SC",monospace',
+  };
+  let chatFont = { preset: '', size: 0, lineHeight: 0, color: '', fileName: '', fontId: '' };
+  // 4.3.9：字体预设——把当前整套设置（字体、字号、行距、字色）起个名字存起来，点一下就切换。
+  const CHAT_FONT_PRESETS_KEY = 'mufycard_chat_font_presets_v1';
+  let chatFontPresets = [];
+  try { chatFontPresets = JSON.parse(W.localStorage.getItem(CHAT_FONT_PRESETS_KEY) || '[]') || []; } catch (_) { chatFontPresets = []; }
+  function saveChatFontPresets() { const raw = JSON.stringify(chatFontPresets); try { W.localStorage.setItem(CHAT_FONT_PRESETS_KEY, raw); } catch (_) {} void persistentWrite(CHAT_FONT_PRESETS_KEY, raw); }
+  const fontFileKey = id => id ? `${CHAT_FONT_FILE_KEY}:${id}` : CHAT_FONT_FILE_KEY;
+  try { const raw = W.localStorage.getItem(CHAT_FONT_KEY); if (raw) chatFont = { ...chatFont, ...JSON.parse(raw) }; } catch (_) {}
+  let chatFontFace = null, chatFontStyleEl = null, chatFontAppliedTo = null, chatFontSig = '';
+  async function loadChatFontSetting() { try { const raw = await persistentReadAsync(CHAT_FONT_KEY, null); if (raw) chatFont = { ...chatFont, ...JSON.parse(raw) }; } catch (_) {} try { const rawP = await persistentReadAsync(CHAT_FONT_PRESETS_KEY, null); if (rawP) chatFontPresets = JSON.parse(rawP) || []; } catch (_) {} if (chatFont.preset === 'custom') await loadCustomChatFont(); }
+  function saveChatFontSetting() { const raw = JSON.stringify(chatFont); try { W.localStorage.setItem(CHAT_FONT_KEY, raw); } catch (_) {} void persistentWrite(CHAT_FONT_KEY, raw); chatFontSig = ''; applyChatFont(); }
+  async function loadCustomChatFont() {
+    try {
+      let rec = await readListRecord(fontFileKey(chatFont.fontId)); if (!rec?.items?.data && chatFont.fontId) rec = await readListRecord(CHAT_FONT_FILE_KEY); const it = rec?.items; if (!it?.data) return false;
+      const buf = it.data instanceof ArrayBuffer ? it.data : (it.data.buffer || null); if (!buf) return false;
+      if (chatFontFace) { try { document.fonts.delete(chatFontFace); } catch (_) {} }
+      const face = new FontFace(CHAT_FONT_FAMILY, buf); await face.load(); document.fonts.add(face); chatFontFace = face; chatFontSig = ''; return true;
+    } catch (e) { console.warn('[MufyCard] 字体加载失败', e); showToast('导入的字体加载失败，可能不是有效的字体文件。', 'err'); return false; }
+  }
+  async function storeCustomChatFont(name, buf) {
+    if (!(buf && buf.byteLength > 1000)) throw new Error('文件太小，不像字体');
+    const face = new FontFace(CHAT_FONT_FAMILY, buf); await face.load(); // 先确认能用再保存
+    const fontId = 'f' + Date.now().toString(36);
+    await writeBinaryRecord(fontFileKey(fontId), { name, data: buf, size: buf.byteLength, savedAt: Date.now() });
+    if (chatFontFace) { try { document.fonts.delete(chatFontFace); } catch (_) {} }
+    document.fonts.add(face); chatFontFace = face;
+    chatFont.preset = 'custom'; chatFont.fileName = name; chatFont.fontId = fontId; saveChatFontSetting();
+  }
+  function downloadFontByUrl(url) {
+    return new Promise((resolve, reject) => {
+      const request = typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest : (typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function' ? GM.xmlHttpRequest : null);
+      if (!request) { fetch(url).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error('HTTP ' + r.status))).then(resolve, reject); return; }
+      try { request({ method: 'GET', url, responseType: 'arraybuffer', timeout: 120000, onload: res => { const code = Number(res.status) || 0; if (code >= 200 && code < 300 && res.response) resolve(res.response); else reject(new Error('HTTP ' + (code || '异常'))); }, onerror: () => reject(new Error('网络错误')), ontimeout: () => reject(new Error('超时')) }); } catch (e) { reject(e); }
+    });
+  }
+  function chatFontCss() {
+    const fam = chatFont.preset === 'custom' ? (chatFontFace ? `"${CHAT_FONT_FAMILY}",sans-serif` : '') : (CHAT_FONT_STACKS[chatFont.preset] || '');
+    const decl = [];
+    if (fam) decl.push(`font-family:${fam}!important`);
+    if (chatFont.size >= 10 && chatFont.size <= 40) decl.push(`font-size:${chatFont.size}px!important`);
+    if (chatFont.lineHeight >= 1 && chatFont.lineHeight <= 3) decl.push(`line-height:${chatFont.lineHeight}!important`);
+    if (/^#[0-9a-f]{6}$/i.test(chatFont.color || '')) decl.push(`color:${chatFont.color}!important`);
+    if (!decl.length) return '';
+    // 不用 :has()/:is()，旧版安卓内核也认；跳过输入框、按钮、图标（图标字体被换掉会变方块）。
+    const sel = '.mufycard-chat-font, .mufycard-chat-font *:not(input):not(textarea):not(select):not(button):not(svg):not(path):not(img):not([class*="icon"]):not([class*="Icon"])';
+    return `${sel}{${decl.join(';')}}`;
+  }
+  function applyChatFont() {
+    const css = currentChatRoleId() ? chatFontCss() : '';
+    const el = css ? findChatArea() : null;
+    const sig = css + '|' + (el ? '1' : '0');
+    if (sig === chatFontSig && el === chatFontAppliedTo) return;
+    chatFontSig = sig;
+    if (chatFontAppliedTo && chatFontAppliedTo !== el) chatFontAppliedTo.classList.remove('mufycard-chat-font');
+    chatFontAppliedTo = el;
+    if (!chatFontStyleEl) { chatFontStyleEl = document.createElement('style'); chatFontStyleEl.id = 'mufycard-chat-font-style'; (document.head || document.documentElement).appendChild(chatFontStyleEl); }
+    chatFontStyleEl.textContent = css;
+    if (el && css) el.classList.add('mufycard-chat-font');
+  }
+
+  // ================= 4.4.0：🎨 聊天皮肤（玩家自己用，套在所有聊天上） =================
+  // 用 Mufy 官方文档公布的固定类名/ID（docs.mufy.ai 全局美化），网站更新时最不容易失效。
+  // 默认覆盖卡自带的美化；某张卡想保留作者美化，可以在这张卡上单独关掉皮肤。
+  const SKIN_KEY = 'mufycard_chat_skin_v1';
+  const SKIN_FIELDS = [
+    ['页面', [['overlay', '背景遮罩颜色', 'color'], ['overlayA', '背景遮罩浓度', 'alpha'], ['hideStar', '隐藏气泡左上角的星星', 'bool']]],
+    ['顶栏', [['headerBg', '顶栏底色', 'color'], ['headerA', '顶栏不透明度', 'alpha'], ['headerText', '顶栏文字/图标', 'color']]],
+    ['角色气泡', [['aiBg', '底色', 'color'], ['aiA', '不透明度', 'alpha'], ['aiText', '文字', 'color'], ['aiBorder', '描边', 'color']]],
+    ['我的气泡', [['userBg', '底色', 'color'], ['userA', '不透明度', 'alpha'], ['userText', '文字', 'color'], ['userBorder', '描边', 'color']]],
+    ['气泡样式', [['radius', '圆角', 'radius'], ['blur', '毛玻璃效果', 'bool'], ['shadow', '阴影', 'bool']]],
+    ['文字', [['narration', '心理叙述（斜体那段）', 'color'], ['emphasis', '加重句', 'color'], ['systemBg', '系统设定框底色', 'color'], ['systemText', '系统设定框文字', 'color']]],
+    ['状态栏 / 输入框', [['statusBg', '状态栏标题底色', 'color'], ['statusText', '状态栏文字', 'color'], ['inputBg', '输入框底色', 'color'], ['inputA', '输入框不透明度', 'alpha'], ['inputText', '输入框文字', 'color']]],
+  ];
+  const SKIN_PRESETS = {
+    dream: { name: '梦幻紫', overlay: '#140f2b', overlayA: 0.35, hideStar: true, headerBg: '#2a2150', headerA: 0.85, headerText: '#f1ecff', aiBg: '#2a2150', aiA: 0.82, aiText: '#f1ecff', aiBorder: '#a99cf5', userBg: '#8b7cf6', userA: 0.9, userText: '#ffffff', userBorder: '', radius: 18, blur: true, shadow: true, narration: '#c9bdf5', emphasis: '#ffd36e', systemBg: '#1d1838', systemText: '#d9cfff', statusBg: '#3b2f6e', statusText: '#f1ecff', inputBg: '#1d1838', inputA: 0.9, inputText: '#ffffff' },
+    glass: { name: '磨砂玻璃', overlay: '#000000', overlayA: 0.2, hideStar: true, headerBg: '#ffffff', headerA: 0.12, headerText: '#ffffff', aiBg: '#ffffff', aiA: 0.16, aiText: '#ffffff', aiBorder: '#ffffff', userBg: '#ffffff', userA: 0.3, userText: '#ffffff', userBorder: '', radius: 20, blur: true, shadow: false, narration: '#e6e6ff', emphasis: '#fff3a0', systemBg: '#ffffff', systemText: '#ffffff', statusBg: '#ffffff', statusText: '#ffffff', inputBg: '#ffffff', inputA: 0.15, inputText: '#ffffff' },
+    mist: { name: '雾灰', overlay: '#2b2833', overlayA: 0.18, hideStar: true, headerBg: '#ece9f0', headerA: 0.38, headerText: '#3f3a4c', aiBg: '#f1eff4', aiA: 0.86, aiText: '#3f3a4c', aiBorder: '#cdc8d6', userBg: '#d9d5e0', userA: 0.4, userText: '#2e2a38', userBorder: '', radius: 16, blur: true, shadow: false, narration: '#7d768c', emphasis: '#6d5a8e', systemBg: '#f6f4f9', systemText: '#4b4659', statusBg: '#ece9f0', statusText: '#4b4659', inputBg: '#ece9f0', inputA: 0.38, inputText: '#2e2a38' },
+    cream: { name: '奶油纸', overlay: '#f6eedd', overlayA: 0.45, hideStar: true, headerBg: '#f3e6cc', headerA: 0.95, headerText: '#4a3b2a', aiBg: '#fffaf0', aiA: 0.96, aiText: '#3d2f20', aiBorder: '#e2cfa8', userBg: '#e8d7b8', userA: 0.96, userText: '#3d2f20', userBorder: '', radius: 14, blur: false, shadow: true, narration: '#8a6d4a', emphasis: '#b5522d', systemBg: '#f8efdc', systemText: '#5a4632', statusBg: '#ecdcbc', statusText: '#4a3b2a', inputBg: '#fffaf0', inputA: 0.95, inputText: '#3d2f20' },
+    night: { name: '夜色', overlay: '#05080f', overlayA: 0.5, hideStar: true, headerBg: '#0e1420', headerA: 0.9, headerText: '#e6eefc', aiBg: '#1c2a40', aiA: 0.9, aiText: '#e6eefc', aiBorder: '', userBg: '#3a6ea5', userA: 0.92, userText: '#ffffff', userBorder: '', radius: 14, blur: false, shadow: true, narration: '#8ea2c4', emphasis: '#ffcc66', systemBg: '#101a2c', systemText: '#a9c2ea', statusBg: '#1c2a40', statusText: '#e6eefc', inputBg: '#0e1420', inputA: 0.92, inputText: '#e6eefc' },
+    sakura: { name: '樱花粉', overlay: '#fff0f4', overlayA: 0.3, hideStar: true, headerBg: '#ffe3ec', headerA: 0.92, headerText: '#7a2f4a', aiBg: '#ffffff', aiA: 0.92, aiText: '#5a2a3c', aiBorder: '#ffc2d4', userBg: '#ff9fbc', userA: 0.92, userText: '#ffffff', userBorder: '', radius: 20, blur: false, shadow: true, narration: '#b06a85', emphasis: '#e0456f', systemBg: '#fff5f8', systemText: '#7a2f4a', statusBg: '#ffd9e4', statusText: '#7a2f4a', inputBg: '#ffffff', inputA: 0.92, inputText: '#5a2a3c' },
+    ink: { name: '水墨', overlay: '#f4f1ea', overlayA: 0.4, hideStar: true, headerBg: '#2b2b2b', headerA: 0.9, headerText: '#f4f1ea', aiBg: '#faf8f2', aiA: 0.94, aiText: '#2b2b2b', aiBorder: '#2b2b2b', userBg: '#3d3d3d', userA: 0.94, userText: '#f4f1ea', userBorder: '', radius: 6, blur: false, shadow: false, narration: '#7a7a7a', emphasis: '#a02c2c', systemBg: '#efebe1', systemText: '#3d3d3d', statusBg: '#2b2b2b', statusText: '#f4f1ea', inputBg: '#faf8f2', inputA: 0.95, inputText: '#2b2b2b' },
+  };
+  let skinCfg = { on: false, current: 'dream', custom: {}, skins: {}, cardOff: {}, extraCss: '', mode: 'blend' };
+  try { const raw = W.localStorage.getItem(SKIN_KEY); if (raw) skinCfg = { ...skinCfg, ...JSON.parse(raw) }; } catch (_) {}
+  function saveSkin() { const raw = JSON.stringify(skinCfg); try { W.localStorage.setItem(SKIN_KEY, raw); } catch (_) {} void persistentWrite(SKIN_KEY, raw); skinSig = null; applySkin(); }
+  const skinById = id => skinCfg.skins[id] || SKIN_PRESETS[id] || SKIN_PRESETS.dream;
+  function skinCss(v, extra) {
+    const rgba = (hex, a) => hexToRgba(hex, a == null ? 1 : a), has = x => /^#[0-9a-f]{6}$/i.test(x || '');
+    const P = 'html body '; const out = [];
+    const rule = (sel, decl) => { const d = decl.filter(Boolean).join(';'); if (d) out.push(`${sel.split(',').map(x => P + x.trim()).join(',')}{${d}}`); };
+    // 4.3.8 v5：「融合」模式——不动作者的背景、角色气泡、状态栏和系统框，只把顶栏、我的气泡、输入框换成半透明磨砂，颜色跟着皮肤走。
+    if (skinCfg.mode === 'blend' && !v._full) {
+      const glass = '-webkit-backdrop-filter:blur(14px) saturate(1.2);backdrop-filter:blur(14px) saturate(1.2)';
+      if (has(v.headerBg)) rule('#mufy_chat_header', [`background:${rgba(v.headerBg, Math.min(0.42, v.headerA ?? 0.4))}!important`, glass, 'box-shadow:none!important']);
+      if (has(v.userBg)) rule('.mufy_user_message_bubble', [`background:${rgba(v.userBg, Math.min(0.42, v.userA ?? 0.4))}!important`, 'background-image:none!important', `border:1px solid ${rgba('#ffffff', 0.28)}!important`, glass, `border-radius:${Number(v.radius) || 0}px!important`, 'box-shadow:0 2px 10px rgba(0,0,0,.12)!important']);
+      if (has(v.inputBg)) rule('#mufy_chat_input_box', [`background:${rgba(v.inputBg, Math.min(0.4, v.inputA ?? 0.4))}!important`, glass, `border:1px solid ${rgba('#ffffff', 0.22)}!important`, `border-radius:${Math.min(24, Number(v.radius) || 0)}px!important`]);
+      if (v.hideStar) out.push(`img[src='/chat-star.png']{display:none!important}`);
+      return out.join('\n') + (extra ? '\n' + String(extra).replace(/<\/?style[^>]*>/gi, '') : '');
+    }
+    if (has(v.overlay)) rule('#mufy_background_overlay', [`background:${rgba(v.overlay, v.overlayA ?? 0.3)}!important`]);
+    if (v.hideStar) out.push(`img[src='/chat-star.png']{display:none!important}`);
+    rule('#mufy_chat_header', [has(v.headerBg) && `background:${rgba(v.headerBg, v.headerA ?? 0.9)}!important`, has(v.headerText) && `color:${v.headerText}!important`, v.blur && '-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)']);
+    if (has(v.headerText)) rule('#mufy_chat_header svg, #mufy_back_button, #mufy_back_button svg', [`color:${v.headerText}!important`, `fill:currentColor`]);
+    const bubble = (sel, bg, a, text, border) => {
+      rule(sel, [has(bg) && `background:${rgba(bg, a ?? 0.9)}!important`, has(bg) && 'background-image:none!important', has(text) && `color:${text}!important`, `border-radius:${Number(v.radius) || 0}px!important`, has(border) ? `border:1px solid ${rgba(border, 0.7)}!important` : '', v.blur ? '-webkit-backdrop-filter:blur(12px) saturate(1.2);backdrop-filter:blur(12px) saturate(1.2)' : '', v.shadow ? 'box-shadow:0 3px 12px rgba(0,0,0,.18)!important' : 'box-shadow:none!important']);
+      if (has(text)) rule(`${sel} p, ${sel} span:not(.mufy_emphasis_text):not(.mufy_message_narration), ${sel} li`, [`color:${text}!important`]);
+    };
+    bubble('.mufy_ai_message_bubble', v.aiBg, v.aiA, v.aiText, v.aiBorder);
+    bubble('.mufy_user_message_bubble', v.userBg, v.userA, v.userText, v.userBorder);
+    if (has(v.narration)) rule('.mufy_message_narration', [`color:${v.narration}!important`, 'background-image:none!important', `-webkit-text-fill-color:${v.narration}!important`]);
+    if (has(v.emphasis)) rule('.mufy_emphasis_text', [`color:${v.emphasis}!important`, 'background-image:none!important', `-webkit-text-fill-color:${v.emphasis}!important`]);
+    rule('.mufy_message_system', [has(v.systemBg) && `background:${rgba(v.systemBg, 0.9)}!important`, has(v.systemText) && `color:${v.systemText}!important`, `border-radius:${Math.min(16, Number(v.radius) || 0)}px!important`]);
+    rule('details summary', [has(v.statusBg) && `background:${rgba(v.statusBg, 0.9)}!important`, has(v.statusText) && `color:${v.statusText}!important`]);
+    if (has(v.statusText)) rule('details li', [`color:${v.statusText}!important`]);
+    rule('#mufy_chat_input_box', [has(v.inputBg) && `background:${rgba(v.inputBg, v.inputA ?? 0.9)}!important`, `border-radius:${Math.min(24, Number(v.radius) || 0)}px!important`]);
+    if (has(v.inputText)) rule('#mufy_chat_input_box textarea', [`color:${v.inputText}!important`, `-webkit-text-fill-color:${v.inputText}!important`]);
+    return out.join('\n') + (extra ? '\n' + String(extra).replace(/<\/?style[^>]*>/gi, '') : '');
+  }
+  function hexToRgba(hex, a) { const m = String(hex || '').match(/^#?([0-9a-f]{6})$/i); if (!m) return 'transparent'; const n = parseInt(m[1], 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${Math.max(0, Math.min(1, Number(a)))})`; }
+  let skinStyleEl = null, skinSig = null;
+  function applySkin() {
+    const id = currentChatRoleId();
+    const active = skinCfg.on && id && !skinCfg.cardOff[id];
+    const css = active ? skinCss(skinById(skinCfg.current), skinCfg.extraCss) : '';
+    if (css === skinSig) return; skinSig = css;
+    if (!skinStyleEl) { skinStyleEl = document.createElement('style'); skinStyleEl.id = 'mufycard-chat-skin'; }
+    skinStyleEl.textContent = css;
+    // 放在 <body> 最后，排在卡自带美化（小剧场）后面，相同优先级时我们的生效。
+    const parent = document.body || document.documentElement; if (skinStyleEl.parentNode !== parent || parent.lastElementChild !== skinStyleEl) parent.appendChild(skinStyleEl);
+  }
+  function openSkinPage() {
+    const old = panel.querySelector('#skin-overlay'); if (old) old.remove();
+    const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop'; overlay.id = 'skin-overlay';
+    overlay.innerHTML = `<section class="wardrobe-detail" style="max-width:390px;width:100%;height:100%;max-height:100%;display:flex;flex-direction:column;gap:8px;overflow:hidden;padding:12px">
+      ${dlgHead('聊天皮肤', 'data-sk-back')}
+      <div data-sk-body style="flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;gap:10px;align-content:start;font-size:12px"></div>
+    </section>`;
+    panel.appendChild(overlay);
+    const body = overlay.querySelector('[data-sk-body]');
+    overlay.querySelectorAll('[data-sk-back]').forEach(b => b.onclick = () => overlay.remove());
+    const editing = () => skinCfg.skins[skinCfg.current] ? skinCfg.current : null;
+    const render = () => {
+      const id = currentChatRoleId(), role = id ? scannedRoles.find(r => String(r.id) === String(id)) : null;
+      const cur = skinById(skinCfg.current), own = editing();
+      const all = [...Object.entries(SKIN_PRESETS).map(([k, v]) => [k, v, false]), ...Object.entries(skinCfg.skins).map(([k, v]) => [k, v, true])];
+      body.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;font-size:13px"><label style="flex:1;display:flex;align-items:center;gap:8px"><input type="checkbox" data-sk-on ${skinCfg.on ? 'checked' : ''} style="width:18px;height:18px">开启聊天皮肤</label><div style="display:flex;border:1px solid var(--border);border-radius:999px;overflow:hidden;flex:none">${[['blend', '融合'], ['full', '覆盖']].map(([k, t]) => `<button type="button" data-sk-mode="${k}" title="${k === 'blend' ? '只换顶栏、我的气泡、输入框，保留作者美化' : '背景、气泡、状态栏全部换掉'}" style="border:0;border-radius:0;padding:3px 10px;font-size:12px;${(skinCfg.mode || 'blend') === k ? 'background:#51458f!important;color:#fff!important;-webkit-text-fill-color:#fff!important;' : 'background:transparent!important;'}">${t}</button>`).join('')}</div></div>
+        ${id ? `<label style="display:flex;align-items:center;gap:8px;font-size:12px"><input type="checkbox" data-sk-cardoff ${skinCfg.cardOff[id] ? 'checked' : ''} style="width:16px;height:16px">这张卡不用皮肤</label>` : ''}
+        <div style="display:flex;flex-wrap:wrap;gap:6px">${all.map(([k, v, mine]) => `<button type="button" data-sk-pick="${escapeHtml(k)}" style="padding:4px 10px;border-radius:999px;font-size:12px;${k === skinCfg.current ? 'outline:2px solid #a99cf5;outline-offset:-2px;' : ''}"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${v.userBg || '#888'}!important;margin-right:3px;border:1px solid #fff8"></span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${v.aiBg || '#888'}!important;margin-right:4px;border:1px solid #fff8"></span>${escapeHtml(v.name || k)}${mine ? ' ✎' : ''}</button>`).join('')}</div>
+        <div data-sk-preview style="border-radius:12px;padding:10px;display:grid;gap:6px;font-size:12px;background:${hexToRgba(cur.overlay || '#000000', Math.max(.6, cur.overlayA || 0))};border:1px solid var(--border)">
+          <div style="justify-self:start;max-width:78%;padding:8px 11px;border-radius:${cur.radius}px;background:${hexToRgba(cur.aiBg, cur.aiA)};color:${cur.aiText}!important;-webkit-text-fill-color:${cur.aiText}!important;${cur.aiBorder ? `border:1px solid ${cur.aiBorder};` : ''}">他抬眼看你：<span style="color:${cur.emphasis}!important;-webkit-text-fill-color:${cur.emphasis}!important;font-weight:700">「回来了？」</span><br><i style="color:${cur.narration}!important;-webkit-text-fill-color:${cur.narration}!important">（其实一直在等你。）</i></div>
+          <div style="justify-self:end;max-width:78%;padding:8px 11px;border-radius:${cur.radius}px;background:${hexToRgba(cur.userBg, cur.userA)};color:${cur.userText}!important;-webkit-text-fill-color:${cur.userText}!important;${cur.userBorder ? `border:1px solid ${cur.userBorder};` : ''}">嗯，我回来啦～</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" data-sk-copy>复制一份来改</button>${own ? '<button type="button" data-sk-rename>改名</button><button type="button" data-sk-del>删除</button>' : ''}<button type="button" data-sk-share>分享皮肤码</button><button type="button" data-sk-import>导入皮肤码</button></div>
+        ${own ? `<div style="display:grid;gap:8px;border:1px solid var(--border);border-radius:10px;padding:8px"><b>✎ 编辑「${escapeHtml(cur.name)}」<small style="color:var(--dim);font-weight:400">（改了马上生效，自动保存）</small></b>${SKIN_FIELDS.map(([group, fields]) => `<div><div style="color:#c9c0ff;margin:2px 0 4px">${group}</div><div style="display:grid;gap:5px">${fields.map(([k, label, type]) => type === 'color' ? `<label style="display:flex;align-items:center;gap:8px"><input type="color" data-sk-f="${k}" value="${/^#[0-9a-f]{6}$/i.test(cur[k] || '') ? cur[k] : '#888888'}" style="width:40px;height:28px;padding:0;border:0;background:none"><span style="flex:1">${label}</span><label style="font-size:11px;color:var(--dim)"><input type="checkbox" data-sk-use="${k}" ${cur[k] ? 'checked' : ''}>使用</label></label>` : type === 'alpha' ? `<label style="display:grid;gap:3px">${label} <b data-sk-v="${k}">${Math.round((cur[k] ?? 1) * 100)}%</b><input type="range" min="0" max="1" step="0.05" data-sk-f="${k}" value="${cur[k] ?? 1}"></label>` : type === 'radius' ? `<label style="display:grid;gap:3px">${label} <b data-sk-v="${k}">${cur[k] || 0}px</b><input type="range" min="0" max="30" step="1" data-sk-f="${k}" value="${cur[k] || 0}"></label>` : `<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" data-sk-f="${k}" ${cur[k] ? 'checked' : ''} style="width:18px;height:18px">${label}</label>`).join('')}</div></div>`).join('')}</div>` : '<small style="color:var(--dim)">想自己调颜色？点「复制一份来改」，就能改每一处的颜色、透明度和圆角。</small>'}
+        <details><summary style="cursor:pointer;color:var(--dim)">高级：追加自己的 CSS</summary><div style="display:grid;gap:5px;margin-top:5px"><small style="color:var(--dim);line-height:1.5">可以直接贴别人分享的美化代码（带不带 &lt;style&gt; 都行）。常用类名：AI 气泡 .mufy_ai_message_bubble，我的气泡 .mufy_user_message_bubble，顶栏 #mufy_chat_header，输入框 #mufy_chat_input_box，背景 #mufy_background_image，心理叙述 .mufy_message_narration，加重句 .mufy_emphasis_text，状态栏 details summary。</small><textarea data-sk-extra rows="5" style="width:100%;box-sizing:border-box;font-size:13px;font-family:monospace">${escapeHtml(skinCfg.extraCss || '')}</textarea><button type="button" data-sk-extra-save>保存 CSS</button></div></details>`;
+      bind();
+    };
+    const bind = () => {
+      const q = x => body.querySelector(x);
+      overlay.querySelectorAll('[data-sk-mode]').forEach(b => b.onclick = () => { skinCfg.mode = b.dataset.skMode; saveSkin(); render(); });
+      q('[data-sk-on]').onchange = e => { skinCfg.on = e.target.checked; saveSkin(); if (skinCfg.on && !currentChatRoleId()) showToast('打开一张卡的聊天页就能看到效果。', 'ok'); };
+      const co = q('[data-sk-cardoff]'); if (co) co.onchange = () => { const id = currentChatRoleId(); if (co.checked) skinCfg.cardOff[id] = 1; else delete skinCfg.cardOff[id]; saveSkin(); };
+      body.querySelectorAll('[data-sk-pick]').forEach(b => b.onclick = () => { skinCfg.current = b.dataset.skPick; if (!skinCfg.on) skinCfg.on = true; saveSkin(); render(); });
+      q('[data-sk-copy]').onclick = () => { const base = skinById(skinCfg.current); const name = (prompt('给新皮肤起个名字：', `${base.name || '皮肤'}（改）`) || '').trim(); if (!name) return; const nid = 's' + Date.now().toString(36); skinCfg.skins[nid] = { ...base, name: name.slice(0, 16) }; skinCfg.current = nid; skinCfg.on = true; saveSkin(); render(); };
+      const ren = q('[data-sk-rename]'); if (ren) ren.onclick = () => { const s = skinCfg.skins[skinCfg.current]; const n = (prompt('新名字：', s.name) || '').trim(); if (!n) return; s.name = n.slice(0, 16); saveSkin(); render(); };
+      const del = q('[data-sk-del]'); if (del) del.onclick = () => { const s = skinCfg.skins[skinCfg.current]; if (!confirm(`删除皮肤「${s.name}」？`)) return; delete skinCfg.skins[skinCfg.current]; skinCfg.current = 'dream'; saveSkin(); render(); };
+      q('[data-sk-share]').onclick = async () => { const s = { ...skinById(skinCfg.current) }; const code = 'MufySkin:' + btoa(unescape(encodeURIComponent(JSON.stringify(s)))); try { await navigator.clipboard.writeText(code); showToast('皮肤码已复制，发给朋友，在这里点「导入皮肤码」就能用。', 'ok'); } catch (_) { prompt('复制下面的皮肤码：', code); } };
+      q('[data-sk-import]').onclick = () => { const raw = (prompt('粘贴皮肤码（MufySkin: 开头）：') || '').trim(); if (!raw) return; try { const obj = JSON.parse(decodeURIComponent(escape(atob(raw.replace(/^MufySkin:/, ''))))); if (!obj || typeof obj !== 'object') throw 0; const clean = {}; for (const [, fields] of SKIN_FIELDS) for (const [k, , type] of fields) { const v = obj[k]; if (type === 'color') clean[k] = /^#[0-9a-f]{6}$/i.test(v || '') ? v : ''; else if (type === 'bool') clean[k] = !!v; else clean[k] = Math.max(0, Math.min(type === 'radius' ? 30 : 1, Number(v) || 0)); } clean.name = String(obj.name || '导入的皮肤').slice(0, 16); const nid = 's' + Date.now().toString(36); skinCfg.skins[nid] = clean; skinCfg.current = nid; skinCfg.on = true; saveSkin(); render(); showToast(`已导入皮肤「${clean.name}」`, 'ok'); } catch (_) { showToast('皮肤码不对，请检查有没有复制完整。', 'err'); } };
+      body.querySelectorAll('[data-sk-f]').forEach(inp => {
+        const k = inp.dataset.skF, s = () => skinCfg.skins[skinCfg.current]; if (!s()) return;
+        const upd = live => { const t = inp.type; if (t === 'checkbox') s()[k] = inp.checked; else if (t === 'color') { s()[k] = inp.value; const use = body.querySelector(`[data-sk-use="${k}"]`); if (use) use.checked = true; } else s()[k] = Number(inp.value); const vEl = body.querySelector(`[data-sk-v="${k}"]`); if (vEl) vEl.textContent = inp.max === '30' ? `${inp.value}px` : `${Math.round(Number(inp.value) * 100)}%`; skinSig = null; applySkin(); if (!live) { saveSkin(); render(); } };
+        inp.addEventListener('input', () => upd(true)); inp.addEventListener('change', () => upd(false));
+      });
+      body.querySelectorAll('[data-sk-use]').forEach(c => c.onchange = () => { const s = skinCfg.skins[skinCfg.current]; const k = c.dataset.skUse; s[k] = c.checked ? (body.querySelector(`[data-sk-f="${k}"]`).value) : ''; saveSkin(); render(); });
+      q('[data-sk-extra-save]').onclick = () => { skinCfg.extraCss = q('[data-sk-extra]').value.slice(0, 50000); saveSkin(); showToast('自定义 CSS 已保存。', 'ok'); };
+    };
+    render();
+  }
+  // ================= 4.4.0：💗 心动语录（聊天里选中喜欢的句子就能收藏） =================
+  const QUOTES_KEY = 'mufycard_quotes_v1';
+  let quotes = null;
+  // 4.4.0：先读网页本地（很快），再在后台和备份合并；以前每次都等备份读完才有反应，所以会延迟。
+  let quotesLoading = null;
+  function loadQuotesSync() { if (quotes) return quotes; try { const raw = W.localStorage.getItem(QUOTES_KEY); if (raw) { const v = JSON.parse(raw); if (Array.isArray(v)) quotes = v; } } catch (_) {} return quotes; }
+  async function loadQuotes() {
+    if (quotes) return quotes; if (loadQuotesSync()) return quotes;
+    if (!quotesLoading) quotesLoading = (async () => { let v = []; try { v = JSON.parse(await persistentReadAsync(QUOTES_KEY, '[]') || '[]'); } catch (_) { v = []; } if (!quotes) quotes = Array.isArray(v) ? v : []; return quotes; })();
+    return quotesLoading;
+  }
+  setTimeout(() => { void loadQuotes(); }, 1500);
+  async function saveQuotes() { await persistentWrite(QUOTES_KEY, JSON.stringify(quotes || [])); }
+  let quoteBtn = null, quoteHideTimer = 0;
+  function quoteSelectionText() {
+    const sel = document.getSelection(); if (!sel || sel.isCollapsed || !sel.rangeCount) return '';
+    const area = findChatArea(); const node = sel.anchorNode; if (!area || !node || !area.contains(node.nodeType === 1 ? node : node.parentNode)) return '';
+    return String(sel.toString() || '').replace(/\s+\n/g, '\n').trim().slice(0, 600);
+  }
+  function updateQuoteButton() {
+    const id = currentChatRoleId(); const text = id && quoteCfgOn() ? quoteSelectionText() : '';
+    if (quoteBtn && quoteBtn.dataset.done) return;
+    if (!text || text.length < 2) { if (quoteBtn) { clearTimeout(quoteHideTimer); quoteHideTimer = setTimeout(() => { if (quoteBtn && !quoteSelectionText()) quoteBtn.style.display = 'none'; }, 250); } return; }
+    if (!quoteBtn) { quoteBtn = document.createElement('button'); quoteBtn.type = 'button'; quoteBtn.textContent = '收藏这句'; quoteBtn.style.cssText = 'position:fixed;z-index:2147483000;padding:7px 14px;border-radius:999px;border:1px solid #cdc8d6;background:rgba(244,242,247,.5);-webkit-backdrop-filter:blur(12px) saturate(1.4);backdrop-filter:blur(10px);color:#4b4659;-webkit-text-fill-color:#4b4659;font-size:12px;letter-spacing:.12em;box-shadow:0 4px 14px #0003;display:none'; shadow.appendChild(quoteBtn);
+      quoteBtn.addEventListener('pointerdown', e => e.preventDefault()); // 不要让点击把选中的文字取消掉
+      quoteBtn.onclick = () => {
+        const t = quoteSelectionText() || quoteBtn.dataset.text || ''; if (!t) return; const cid = currentChatRoleId(); const role = scannedRoles.find(r => String(r.id) === String(cid));
+        const item = { id: 'q' + Date.now().toString(36), text: t, roleId: cid, roleName: role?.name || (document.title || '').replace(/\s*[-|–].*$/, ''), at: Date.now() };
+        // 先立刻给反馈：按钮变成「✓ 已收藏」，再在后台保存。
+        loadQuotesSync();
+        const dup = quotes && quotes.some(x => x.text === t && x.roleId === cid);
+        quoteBtn.textContent = dup ? '已经收藏过啦' : '✓ 已收藏'; quoteBtn.dataset.done = '1';
+        showToast(dup ? '这句已经收藏过啦。' : '已收进心动语录（更多 → 心动语录）', 'ok');
+        setTimeout(() => { quoteBtn.style.display = 'none'; quoteBtn.textContent = '收藏这句'; delete quoteBtn.dataset.done; try { document.getSelection().removeAllRanges(); } catch (_) {} }, 700);
+        if (dup) return;
+        void (async () => { await loadQuotes(); if (!quotes.some(x => x.text === t && x.roleId === cid)) { quotes.unshift(item); try { W.localStorage.setItem(QUOTES_KEY, JSON.stringify(quotes)); } catch (_) {} await saveQuotes(); } })().catch(err => { console.error('[MufyCard] 收藏句子失败', err); showToast('收藏没保存成功，请再试一次。', 'err'); });
+      }; }
+    quoteBtn.dataset.text = text;
+    try { const r = document.getSelection().getRangeAt(0).getBoundingClientRect(); const top = r.top > 70 ? r.top - 46 : r.bottom + 10; quoteBtn.style.top = `${Math.max(8, Math.min(window.innerHeight - 50, top))}px`; quoteBtn.style.left = `${Math.max(8, Math.min(window.innerWidth - 130, r.left + r.width / 2 - 60))}px`; } catch (_) { quoteBtn.style.top = '40%'; quoteBtn.style.left = '30%'; }
+    quoteBtn.style.display = 'block';
+  }
+  const QUOTE_ON_KEY = 'mufycard_quote_on_v1';
+  function quoteCfgOn() { try { return W.localStorage.getItem(QUOTE_ON_KEY) !== '0'; } catch (_) { return true; } }
+  document.addEventListener('selectionchange', () => { try { updateQuoteButton(); } catch (_) {} });
+  // 4.3.8 v5：弹窗标题栏——左右两边一样宽，标题永远居中。
+  const dlgHead = (title, attr) => `<div style="display:grid;grid-template-columns:38px 1fr 38px;align-items:center;gap:6px"><button type="button" ${attr} aria-label="返回" style="width:38px;height:34px;padding:0;display:flex;align-items:center;justify-content:center"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><b style="text-align:center;font-size:15px;font-weight:600;letter-spacing:.12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${title}</b><span></span></div>`;
+  async function openQuotesPage() {
+    if (!loadQuotesSync()) { showToast('正在读取心动语录…', 'ok'); await loadQuotes(); }
+    const old = panel.querySelector('#quotes-overlay'); if (old) old.remove();
+    const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop'; overlay.id = 'quotes-overlay';
+    overlay.innerHTML = `<section class="wardrobe-detail qt-sec" style="max-width:380px;width:100%;height:100%;max-height:100%;display:flex;flex-direction:column;gap:9px;overflow:hidden;padding:12px">
+      ${dlgHead('心动语录', 'data-qt-back')}
+      <div style="font-size:11px;color:var(--dim);line-height:1.5;text-align:center">在聊天页长按选中句子，点「收藏这句」存到这里</div>
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;padding:6px 10px;border:1px solid var(--border);border-radius:10px"><span>选中文字时显示「收藏这句」</span><input type="checkbox" data-qt-on ${quoteCfgOn() ? 'checked' : ''}></label>
+      <div style="display:flex;gap:6px"><input data-qt-q type="search" placeholder="搜索" style="flex:1;min-width:0;font-size:16px;height:32px;padding:0 10px;box-sizing:border-box;border-radius:8px"><select data-qt-role style="width:38%;font-size:16px;height:32px;padding:0 6px;border-radius:8px"></select></div>
+      <div data-qt-list style="flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;gap:8px;align-content:start;padding-bottom:6px"></div>
+    </section>`;
+    panel.appendChild(overlay);
+    const q = x => overlay.querySelector(x);
+    overlay.querySelectorAll('[data-qt-back]').forEach(b => b.onclick = () => overlay.remove());
+    q('[data-qt-on]').onchange = e => { try { W.localStorage.setItem(QUOTE_ON_KEY, e.target.checked ? '1' : '0'); } catch (_) {} };
+    const roles = [...new Map(quotes.map(x => [x.roleId, x.roleName])).entries()];
+    q('[data-qt-role]').innerHTML = `<option value="">全部（${quotes.length}）</option>` + roles.map(([id, n]) => `<option value="${escapeHtml(id)}">${escapeHtml(n || id)}（${quotes.filter(x => x.roleId === id).length}）</option>`).join('');
+    const render = () => {
+      const kw = q('[data-qt-q]').value.trim().toLowerCase(), rid = q('[data-qt-role]').value;
+      const list = quotes.filter(x => (!rid || x.roleId === rid) && (!kw || x.text.toLowerCase().includes(kw) || String(x.roleName || '').toLowerCase().includes(kw)));
+      const act = 'border:0;background:transparent!important;padding:0;font-size:11px;color:var(--dim);-webkit-text-fill-color:var(--dim);letter-spacing:.06em';
+      q('[data-qt-list]').innerHTML = list.length ? list.map(x => `<div style="position:relative;border:1px solid var(--border);border-radius:12px;padding:12px 12px 8px 22px"><span style="position:absolute;left:8px;top:6px;font-size:20px;line-height:1;color:#f7a8c477;font-family:Georgia,serif">“</span><div style="font-size:13px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(x.text)}</div><div style="display:flex;align-items:center;gap:8px;margin-top:6px;font-size:10px;color:var(--dim)"><a href="/chat?roleId=${encodeURIComponent(x.roleId)}" target="_blank" rel="noopener" style="color:#e9a3bd;text-decoration:none;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.06em">— ${escapeHtml(x.roleName || '角色')}</a><span style="letter-spacing:.06em">${new Date(x.at).toLocaleDateString('zh-CN')}</span></div><div style="display:flex;justify-content:flex-end;gap:14px;margin-top:6px;padding-top:6px;border-top:1px solid var(--border)"><button type="button" data-qt-copy="${x.id}" style="${act}">复制</button><button type="button" data-qt-img="${x.id}" style="${act}">生成图片</button><button type="button" data-qt-del="${x.id}" style="${act}">删除</button></div></div>`).join('') : `<div style="color:var(--dim);text-align:center;padding:40px 16px;font-size:13px;line-height:1.8">${quotes.length ? '没有匹配的句子' : '还没有收藏的句子<br>去聊天页长按选中一句试试'}</div>`;
+    };
+    q('[data-qt-q]').oninput = render; q('[data-qt-role]').onchange = render; render();
+    q('[data-qt-list]').addEventListener('click', async e => {
+      const b = e.target.closest('button'); if (!b) return; const x = quotes.find(z => z.id === (b.dataset.qtCopy || b.dataset.qtDel || b.dataset.qtImg)); if (!x) return;
+      if (b.dataset.qtCopy) { try { await navigator.clipboard.writeText(`“${x.text}”——${x.roleName || ''}`); showToast('已复制。', 'ok'); } catch (_) { prompt('复制：', x.text); } }
+      else if (b.dataset.qtDel) { if (!confirm('删除这句？')) return; quotes = quotes.filter(z => z.id !== x.id); await saveQuotes(); render(); }
+      else if (b.dataset.qtImg) { const url = await renderShareImage({ name: x.roleName || '角色' }, [{ role: 'assistant', text: x.text }], SHARE_THEMES.sakura, '我'); const v = document.createElement('div'); v.className = 'wardrobe-detail-backdrop'; v.innerHTML = `<section class="wardrobe-detail" style="max-width:380px;width:100%;max-height:90vh;display:flex;flex-direction:column;gap:8px;overflow:hidden"><div class="mc-dhead"><span></span><b class="mc-dt">长按图片可以保存</b><button type="button" data-close>×</button></div><div style="flex:1;min-height:0;overflow:auto"><img src="${url}" style="width:100%;border-radius:8px"></div><button type="button" data-dl>💾 保存图片</button></section>`; panel.appendChild(v); v.querySelector('[data-close]').onclick = () => v.remove(); v.querySelector('[data-dl]').onclick = async () => downloadBlobFile('MufyCard_语录.png', await (await fetch(url)).blob()); }
+    });
+  }
+
+  // ================= 4.4.0：🌙 睡前模式 =================
+  const SLEEP_KEY = 'mufycard_sleep_mode_v1';
+  let sleepCfg = { on: false, start: '23:30', end: '07:00', dim: 0.35, warm: true, remind: 30 };
+  try { const raw = W.localStorage.getItem(SLEEP_KEY); if (raw) sleepCfg = { ...sleepCfg, ...JSON.parse(raw) }; } catch (_) {}
+  function saveSleep() { const raw = JSON.stringify(sleepCfg); try { W.localStorage.setItem(SLEEP_KEY, raw); } catch (_) {} void persistentWrite(SLEEP_KEY, raw); updateSleepMode(true); }
+  let sleepLayer = null, sleepLastRemind = 0, sleepSnoozeUntil = 0;
+  function inSleepWindow(now = new Date()) {
+    const toMin = t => { const m = String(t || '').match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+    const a = toMin(sleepCfg.start), b = toMin(sleepCfg.end); if (a == null || b == null || a === b) return false;
+    const n = now.getHours() * 60 + now.getMinutes(); return a < b ? (n >= a && n < b) : (n >= a || n < b);
+  }
+  function updateSleepMode(force) {
+    const active = sleepCfg.on && currentChatRoleId() && (inSleepWindow() || sleepCfg._preview);
+    if (!active) { if (sleepLayer) { sleepLayer.remove(); sleepLayer = null; } return; }
+    if (!sleepLayer || force) {
+      if (!sleepLayer) { sleepLayer = document.createElement('div'); shadow.appendChild(sleepLayer); }
+      const dim = Math.max(0, Math.min(0.7, Number(sleepCfg.dim) || 0));
+      sleepLayer.style.cssText = `position:fixed;inset:0;pointer-events:none;z-index:2147482000;background:${sleepCfg.warm ? `rgba(40,20,0,${dim})` : `rgba(0,0,0,${dim})`};${sleepCfg.warm ? 'mix-blend-mode:multiply;' : ''}transition:background .6s`;
+    }
+    const mins = Number(sleepCfg.remind) || 0;
+    if (mins > 0 && Date.now() > sleepSnoozeUntil && Date.now() - sleepLastRemind > mins * 60000 && !sleepCfg._preview) {
+      sleepLastRemind = Date.now();
+      const now = new Date(), hh = String(now.getHours()).padStart(2, '0'), mm = String(now.getMinutes()).padStart(2, '0');
+      const lines = ['再聊下去，故事里的 TA 都要心疼你啦。', '明天还可以接着聊，TA 会一直在的。', '早点睡，梦里也能见到 TA。', '眼睛累了吧？今天就到这里好不好。'];
+      showSleepReminder(`🌙 已经 ${hh}:${mm} 啦，${lines[Math.floor(Math.random() * lines.length)]}`);
+    }
+  }
+  function showSleepReminder(text) {
+    const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:50%;top:30%;transform:translateX(-50%);z-index:2147483001;width:min(300px,84vw);padding:16px;border-radius:16px;background:#1b1838f2;border:1px solid #a99cf5;color:#f1ecff;text-align:center;box-shadow:0 10px 30px #000a;font-size:14px;line-height:1.6';
+    box.innerHTML = `<div>${escapeHtml(text)}</div><div style="display:flex;gap:8px;margin-top:12px"><button type="button" data-a style="flex:1;padding:8px;border-radius:10px;border:1px solid #a99cf5;background:#3b2f6e;color:#fff">好，去睡了</button><button type="button" data-b style="flex:1;padding:8px;border-radius:10px;border:1px solid #ffffff44;background:transparent;color:#ddd">再聊 10 分钟</button></div>`;
+    shadow.appendChild(box);
+    box.querySelector('[data-a]').onclick = () => box.remove();
+    box.querySelector('[data-b]').onclick = () => { sleepSnoozeUntil = Date.now() + 10 * 60000; sleepLastRemind = Date.now() - (Number(sleepCfg.remind) || 0) * 60000; box.remove(); };
+  }
+  // ================= 4.3.8 第四版：相识纪念日 → 小标签 + 展开面板（一起听歌 + 倒数日） =================
+  const MEET_KEY = 'mufycard_meet_days_v1';
+  let meetCfg = { on: false, dates: {}, events: {}, pin: {}, avatars: { me: '', roles: {} } };
+  try { const raw = W.localStorage.getItem(MEET_KEY); if (raw) meetCfg = { ...meetCfg, ...JSON.parse(raw) }; } catch (_) {}
+  meetCfg.events = meetCfg.events || {}; meetCfg.pin = meetCfg.pin || {}; meetCfg.avatars = meetCfg.avatars || { me: '', roles: {} }; meetCfg.avatars.roles = meetCfg.avatars.roles || {};
+  function saveMeet() { const raw = JSON.stringify(meetCfg); try { W.localStorage.setItem(MEET_KEY, raw); } catch (_) {} void persistentWrite(MEET_KEY, raw); }
+  let meetPill = null, meetFor = '', meetLoading = '', meetPanel = null, meetPanelTimer = 0;
+  const MEET_MILESTONES = [7, 30, 50, 99, 100, 200, 300, 365, 500, 520, 666, 730, 999, 1000, 1095, 1314, 1500, 2000];
+  const dayMs = 86400000;
+  function startOfDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
+  const meetDays = at => Math.max(1, Math.round((startOfDay(Date.now()) - startOfDay(at)) / dayMs) + 1);
+  const ymd = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  function meetMilestone(days) { return MEET_MILESTONES.includes(days) || (days > 0 && days % 100 === 0); }
+  // 只读最早的聊天时间（相识日期）。
+  async function findFirstMeetDate(role) {
+    let first = Infinity, sessions = [];
+    try { sessions = await roleSessions(role); } catch (_) { return 0; }
+    for (const sx of sessions) { const ca = Date.parse(sx.archive?.createdAt || ''); if (ca) first = Math.min(first, ca); }
+    for (const sx of sessions.slice(0, 8)) {
+      try {
+        const d1 = await dialogApi(dialogUrl(String(role.id), sx.sessionId, 1, 1)); const total = Number(d1?.total) || 0;
+        const t1 = Date.parse((d1?.data || d1?.list || [])[0]?.createdTime || ''); if (t1) first = Math.min(first, t1);
+        if (total > 1) { const d2 = await dialogApi(dialogUrl(String(role.id), sx.sessionId, total, 1)); const t2 = Date.parse((d2?.data || d2?.list || [])[0]?.createdTime || ''); if (t2) first = Math.min(first, t2); }
+      } catch (_) {}
+    }
+    return Number.isFinite(first) ? first : 0;
+  }
+  // 倒数日：每年重复的看下一次还有几天；不重复的，过去的算「已经 N 天」，未来的算「还有 N 天」。
+  function eventInfo(ev) {
+    const today = startOfDay(Date.now()); const base = startOfDay(Date.parse(ev.date + 'T00:00:00') || Date.now());
+    if (ev.kind === 'meet') { const n = meetDays(base); return { big: n, unit: '天', label: '第', text: `认识第 ${n} 天`, today: meetMilestone(n) }; }
+    if (ev.repeat === 'yearly') {
+      const d = new Date(base); let next = new Date(new Date(today).getFullYear(), d.getMonth(), d.getDate()).getTime(); if (next < today) next = new Date(new Date(today).getFullYear() + 1, d.getMonth(), d.getDate()).getTime();
+      const n = Math.round((next - today) / dayMs); return n === 0 ? { big: '今天', unit: '', label: '', text: `${ev.name} 就是今天`, today: true } : { big: n, unit: '天', label: '还有', text: `${ev.name} 还有 ${n} 天` };
+    }
+    const n = Math.round((base - today) / dayMs);
+    if (n > 0) return { big: n, unit: '天', label: '还有', text: `${ev.name} 还有 ${n} 天` };
+    if (n === 0) return { big: '今天', unit: '', label: '', text: `${ev.name} 就是今天`, today: true };
+    return { big: -n, unit: '天', label: '已经', text: `${ev.name} 已经 ${-n} 天` };
+  }
+  function meetEvents(id) {
+    const rec = meetCfg.dates[id]; const list = [];
+    if (rec) list.push({ id: 'meet', kind: 'meet', name: '我们认识', date: ymd(rec.at), emoji: '💞' });
+    for (const e of (meetCfg.events[id] || [])) list.push(e);
+    return list;
+  }
+  // 4.3.8 v5：参考「LISTEN TOGETHER」样式——浅灰磨砂、细线、字距拉开、线条图标，不用 emoji。
+  const MP = { bg: 'rgba(246,244,249,.42)', bar: 'rgba(255,255,255,.18)', line: 'rgba(100,92,120,.26)', ink: '#26222f', mute: '#57516a', soft: '#8a8498', font: "-apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC','Noto Sans CJK SC',sans-serif" };
+  const MPI = {
+    bars: `<svg width="16" height="14" viewBox="0 0 16 14"><rect x="1" y="7" width="3" height="7" fill="${MP.mute}"/><rect x="6.5" y="1" width="3" height="13" fill="${MP.mute}"/><rect x="12" y="9" width="3" height="5" fill="${MP.mute}"/></svg>`,
+    close: `<svg width="14" height="14" viewBox="0 0 14 14"><path d="M2 2L12 12M12 2L2 12" stroke="${MP.mute}" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+    prev: `<svg width="18" height="18" viewBox="0 0 18 18"><rect x="3" y="3" width="1.8" height="12" fill="${MP.ink}"/><path d="M15 3.5L6.5 9 15 14.5Z" fill="${MP.ink}" opacity=".75"/></svg>`,
+    next: `<svg width="18" height="18" viewBox="0 0 18 18"><rect x="13.2" y="3" width="1.8" height="12" fill="${MP.ink}"/><path d="M3 3.5L11.5 9 3 14.5Z" fill="${MP.ink}"/></svg>`,
+    play: `<svg width="18" height="18" viewBox="0 0 18 18"><path d="M5 2.8L15 9 5 15.2Z" fill="${MP.ink}"/></svg>`,
+    pause: `<svg width="18" height="18" viewBox="0 0 18 18"><rect x="4" y="3" width="3.2" height="12" rx="1" fill="${MP.ink}"/><rect x="10.8" y="3" width="3.2" height="12" rx="1" fill="${MP.ink}"/></svg>`,
+    plus: `<svg width="12" height="12" viewBox="0 0 12 12"><path d="M6 1V11M1 6H11" stroke="${MP.ink}" stroke-width="1.3" stroke-linecap="round"/></svg>`,
+  };
+  // 白色耳机（耳塞 + 线头），挂在头像内侧。
+  const earbud = flip => `<svg width="22" height="34" viewBox="0 0 22 34" style="position:absolute;top:44%;${flip ? 'left:-9px;transform:scaleX(-1)' : 'right:-9px'};pointer-events:none;filter:drop-shadow(0 1px 1.5px #0003)"><ellipse cx="9" cy="8" rx="7.5" ry="7" fill="#fbfafd" stroke="${MP.soft}" stroke-width=".8"/><ellipse cx="7" cy="7.5" rx="3" ry="3.2" fill="#e9e6ef"/><rect x="11" y="10" width="4.2" height="20" rx="2.1" fill="#fbfafd" stroke="${MP.soft}" stroke-width=".8" transform="rotate(-10 13 20)"/></svg>`;
+  // 4.4.0：小标签放在网站顶栏下面（按顶栏实际位置算），不再挡住顶栏。
+  function meetTopPx() {
+    try { const h = document.querySelector('#mufy_chat_header'); if (h) { const r = h.getBoundingClientRect(); if (r.height > 0 && r.bottom > 0 && r.bottom < window.innerHeight / 2) return Math.round(r.bottom + 8); } } catch (_) {}
+    return null;
+  }
+  function placeMeetPill() {
+    if (!meetPill) return; const t = meetTopPx();
+    meetPill.style.top = t != null ? t + 'px' : 'calc(env(safe-area-inset-top,0px) + 66px)';
+    if (meetPanel) { const pr = meetPill.getBoundingClientRect(); meetPanel.style.top = Math.round(pr.bottom + 8) + 'px'; meetPanel.style.maxHeight = `calc(100vh - ${Math.round(pr.bottom + 24)}px)`; }
+  }
+  window.addEventListener('resize', () => { try { placeMeetPill(); } catch (_) {} });
+  window.addEventListener('scroll', () => { try { placeMeetPill(); } catch (_) {} }, { passive: true });
+  function updateMeetPill() {
+    const id = currentChatRoleId();
+    if (!meetCfg.on || !id) { if (meetPill) { meetPill.remove(); meetPill = null; meetFor = ''; } closeMeetPanel(); return; }
+    const role = scannedRoles.find(r => String(r.id) === String(id)) || { id: String(id), name: '' };
+    if (!meetCfg.dates[id] && meetLoading !== id) {
+      meetLoading = id;
+      void findFirstMeetDate(role).then(ts => { meetLoading = ''; meetCfg.dates[id] = { at: ts || Date.now(), auto: true }; saveMeet(); meetFor = ''; updateMeetPill(); });
+      return;
+    }
+    if (!meetCfg.dates[id]) return;
+    const evs = meetEvents(id); const pinned = evs.find(e => e.id === (meetCfg.pin[id] || 'meet')) || evs[0]; const info = eventInfo(pinned);
+    const sig = `${id}|${pinned.id}|${info.text}|${!!meetPanel}`; if (meetFor === sig && meetPill?.isConnected) { placeMeetPill(); return; } meetFor = sig;
+    if (!meetPill) {
+      meetPill = document.createElement('button'); meetPill.type = 'button';
+      meetPill.style.cssText = `position:fixed;top:calc(env(safe-area-inset-top,0px) + 58px);left:50%;transform:translateX(-50%);z-index:2147483000;padding:4px 13px;border-radius:999px;border:1px solid ${MP.line};background:rgba(246,244,249,.42);-webkit-backdrop-filter:blur(16px) saturate(1.6) brightness(1.45);backdrop-filter:blur(16px) saturate(1.6) brightness(1.45);color:${MP.ink};font:500 11px/1.4 ${MP.font};letter-spacing:.06em;box-shadow:0 2px 10px #0002;max-width:78vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:7px`;
+      shadow.appendChild(meetPill);
+      meetPill.onclick = () => { if (meetPanel) { closeMeetPanel(); updateMeetPill(); } else openMeetPanel(currentChatRoleId()); };
+    }
+    const dot = `<span style="width:5px;height:5px;border-radius:50%;background:${info.today ? '#e58aa6' : MP.mute};flex:none"></span>`;
+    const txt = pinned.kind === 'meet' ? `和 ${escapeHtml(String(role.name || 'TA').slice(0, 10))} 认识的第 <b style="font-weight:700">${info.big}</b> 天` : (info.today && pinned.kind !== 'meet' ? `${escapeHtml(pinned.name)} · 今天` : `${escapeHtml(pinned.name)} · ${info.label} <b style="font-weight:700">${info.big}</b> 天`);
+    meetPill.innerHTML = `${dot}<span style="overflow:hidden;text-overflow:ellipsis">${txt}</span>`;
+    placeMeetPill();
+    if (info.today) { const key = `mufycard_meet_celebrated_${id}_${pinned.id}_${ymd(Date.now())}`; try { if (!W.localStorage.getItem(key)) { W.localStorage.setItem(key, '1'); celebrateMeet(info.big, role.name); } } catch (_) {} }
+  }
+  // 默认头像：浅灰渐变圆 + 细字（TA 用卡名第一个字）。
+  function defaultAvatarSvg(text, c1, c2) {
+    const t = escapeHtml(String(text || '?').slice(0, 1));
+    return `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><circle cx="48" cy="48" r="48" fill="url(#g)"/><text x="48" y="58" text-anchor="middle" font-size="28" font-family="PingFang SC,Noto Sans CJK SC,sans-serif" fill="#f4f2f7" font-weight="300" letter-spacing="2">${t}</text></svg>`)}`;
+  }
+  const meetAvatar = (who, id, role) => who === 'me' ? (meetCfg.avatars.me || defaultAvatarSvg('我', '#5a5566', '#2c2933')) : (meetCfg.avatars.roles[id] || role?.avatarUrl || defaultAvatarSvg(role?.name || 'TA', '#5a5566', '#2c2933'));
+  const fmtT = s => { s = Math.max(0, Math.floor(Number(s) || 0)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+  function closeMeetPanel() { if (meetPanel) { meetPanel.remove(); meetPanel = null; } clearInterval(meetPanelTimer); meetPanelTimer = 0; meetFor = ''; }
+  // 浅色小弹窗（换头像 / 编辑纪念日共用）。
+  function mpSheet(inner) {
+    const box = document.createElement('div'); box.style.cssText = `position:fixed;inset:0;z-index:2147483003;background:rgba(40,36,50,.28);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:18px;font-family:${MP.font}`;
+    box.innerHTML = `<div style="width:min(320px,100%);background:rgba(244,242,247,.78);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border:1px solid ${MP.line};border-radius:16px;overflow:hidden;color:${MP.ink};box-shadow:0 14px 40px #0003">${inner}</div>`;
+    shadow.appendChild(box); box.onclick = e => { if (e.target === box) box.remove(); }; return box;
+  }
+  const mpBtn = (attr, text, primary) => `<button type="button" ${attr} style="flex:1;padding:10px 0;border:0;border-top:1px solid ${MP.line};background:${primary ? 'rgba(255,255,255,.55)' : 'transparent'};color:${MP.ink};-webkit-text-fill-color:${MP.ink};font:${primary ? 600 : 400} 13px ${MP.font};letter-spacing:.08em">${text}</button>`;
+  const mpHead = t => `<div style="padding:11px 14px;background:${MP.bar};border-bottom:1px solid ${MP.line};font-size:10px;letter-spacing:.28em;color:${MP.mute};text-align:center">${t}</div>`;
+  const mpInput = `font-size:16px;padding:9px 11px;border-radius:10px;border:1px solid ${MP.line};background:#fff9;color:${MP.ink};-webkit-text-fill-color:${MP.ink};width:100%;box-sizing:border-box;font-family:${MP.font};color-scheme:light`;
+  function openMeetPanel(id) {
+    if (!id) return; closeMeetPanel();
+    const role = scannedRoles.find(r => String(r.id) === String(id)) || { id: String(id), name: '' };
+    meetPanel = document.createElement('div');
+    meetPanel.style.cssText = `position:fixed;top:calc(env(safe-area-inset-top,0px) + 90px);left:50%;transform:translateX(-50%);z-index:2147483001;width:min(350px,93vw);max-height:72vh;overflow-y:auto;-webkit-overflow-scrolling:touch;border-radius:18px;box-sizing:border-box;background:${MP.bg};-webkit-backdrop-filter:blur(28px) saturate(1.6) brightness(1.45);backdrop-filter:blur(28px) saturate(1.6) brightness(1.45);border:1px solid rgba(255,255,255,.55);color:${MP.ink};box-shadow:0 16px 44px rgba(30,24,45,.22),inset 0 1px 0 rgba(255,255,255,.6);font-family:${MP.font}`;
+    shadow.appendChild(meetPanel);
+    let lastPlaying = null;
+    const render = () => {
+      const evs = meetEvents(id); const pin = meetCfg.pin[id] || 'meet';
+      const t = musicTracks[musicIndex]; const playing = !!(wardrobeAudio && !wardrobeAudio.paused); lastPlaying = playing;
+      const meetN = meetCfg.dates[id] ? meetDays(meetCfg.dates[id].at) : 0;
+      const ring = `width:66px;height:66px;border-radius:50%;padding:3px;border:1px solid ${MP.line};background:#ffffff80;box-shadow:0 2px 8px rgba(40,30,60,.12);position:relative;flex:none;cursor:pointer`;
+      const img = who => `<img src="${meetAvatar(who, id, role)}" style="width:100%;height:100%;border-radius:50%;object-fit:cover;display:block;background:#2c2933">`;
+      meetPanel.innerHTML = `
+        <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;background:${MP.bar};border-bottom:1px solid ${MP.line}">
+          ${MPI.bars}<span style="width:1px;height:12px;background:${MP.line}"></span>
+          <span style="flex:1;font-size:10px;letter-spacing:.3em;color:${MP.mute}">LISTEN TOGETHER</span>
+          <button type="button" data-mp-close style="border:0;background:transparent;padding:4px;display:flex">${MPI.close}</button>
+        </div>
+        <div style="position:relative;padding:18px 18px 6px">
+          <svg viewBox="0 0 300 70" preserveAspectRatio="none" style="position:absolute;left:18px;right:18px;top:52px;width:calc(100% - 36px);height:70px;pointer-events:none"><path d="M58 22 C 64 64, 110 60, 150 60 C 190 60, 236 64, 242 22" fill="none" stroke="${MP.soft}" stroke-width="1.1"/></svg>
+          <div style="display:flex;align-items:center;justify-content:space-between;position:relative">
+            <div data-mp-av="role" style="${ring}">${img('role')}${earbud(false)}</div>
+            <div style="flex:1;min-width:0;text-align:center;padding:0 8px">
+              <div style="font-size:13px;letter-spacing:.2em;color:${MP.ink};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t ? escapeHtml(t.title || '未命名') : 'NO SONG'}</div>
+              <div style="font-size:9px;letter-spacing:.32em;color:${MP.mute};margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t && t.artist ? escapeHtml(t.artist) : (meetN ? `DAY ${meetN}` : 'TOGETHER')}</div>
+            </div>
+            <div data-mp-av="me" style="${ring}">${img('me')}${earbud(true)}</div>
+          </div>
+          <div style="text-align:center;font-size:10px;letter-spacing:.14em;color:${MP.mute};margin-top:40px">${meetN ? `认识的第 ${meetN} 天，一起听着歌` : '一起听着歌'}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:9px;padding:8px 16px 2px">
+          <span data-mp-cur style="font-size:10px;letter-spacing:.08em;color:${MP.mute};width:34px">00:00</span>
+          <div data-mp-bar style="flex:1;height:14px;position:relative;cursor:pointer"><div style="position:absolute;left:0;right:0;top:6.5px;height:1px;background:${MP.line}"></div><div data-mp-fill style="position:absolute;left:0;top:6px;height:2px;background:${MP.mute};width:0"></div><div data-mp-knob style="position:absolute;top:2.5px;left:0;width:9px;height:9px;margin-left:-4.5px;border-radius:50%;background:${MP.mute}"></div></div>
+          <span data-mp-dur style="font-size:10px;letter-spacing:.08em;color:${MP.mute};width:34px;text-align:right">00:00</span>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:28px;padding:6px 0 14px">
+          <button type="button" data-mp-prev style="border:0;background:transparent;padding:6px;display:flex;opacity:.85">${MPI.prev}</button>
+          <button type="button" data-mp-play style="width:46px;height:46px;border-radius:50%;border:1px solid ${MP.soft};background:#ffffff70;display:flex;align-items:center;justify-content:center;padding:0">${playing ? MPI.pause : MPI.play}</button>
+          <button type="button" data-mp-next style="border:0;background:transparent;padding:6px;display:flex;opacity:.85">${MPI.next}</button>
+        </div>
+        ${musicTracks.length ? '' : `<div style="text-align:center;font-size:10px;letter-spacing:.08em;color:${MP.mute};margin:-6px 0 12px">在「更多 → 音乐播放器」添加歌曲后就能一起听</div>`}
+        <div style="border-top:1px solid ${MP.line};padding:12px 16px 4px;display:flex;align-items:center">
+          <span style="flex:1;font-size:10px;letter-spacing:.3em;color:${MP.mute}">ANNIVERSARY</span>
+          <button type="button" data-mp-add style="border:1px solid ${MP.line};background:#ffffff70;border-radius:999px;padding:4px 10px;display:flex;align-items:center;gap:5px;font:400 11px ${MP.font};color:${MP.ink}!important;-webkit-text-fill-color:${MP.ink}!important;opacity:1!important;letter-spacing:.1em">${MPI.plus}新增</button>
+        </div>
+        <div style="padding:0 16px 10px">${evs.map((e, i) => { const n = eventInfo(e); const on = pin === e.id; return `<div data-mp-ev="${escapeHtml(e.id)}" style="display:flex;align-items:center;gap:10px;padding:11px 0;${i ? `border-top:1px solid ${MP.line}80;` : ''}cursor:pointer">
+            <button type="button" data-mp-pin="${escapeHtml(e.id)}" title="显示在小标签上" style="width:16px;height:16px;border-radius:50%;border:1px solid ${on ? MP.ink : MP.soft};background:${on ? MP.ink : 'transparent'};box-shadow:${on ? 'inset 0 0 0 3px #f1eff4' : 'none'};padding:0;flex:none"></button>
+            <div style="flex:1;min-width:0"><div style="font-size:13px;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(e.name)}</div><div style="font-size:10px;letter-spacing:.1em;color:${MP.mute};margin-top:2px">${escapeHtml(e.date.replace(/-/g, '.'))}${e.repeat === 'yearly' ? ' · 每年' : ''}</div></div>
+            <div style="text-align:right;white-space:nowrap">${n.today && e.kind !== 'meet' ? `<span style="font-size:13px;letter-spacing:.2em;color:#c76f8d">今天</span>` : `<span style="font-size:10px;color:${MP.mute};letter-spacing:.1em;margin-right:4px">${n.label}</span><span style="font-size:22px;font-weight:300;letter-spacing:.02em">${n.big}</span><span style="font-size:10px;color:${MP.mute};margin-left:3px">天</span>`}</div>
+          </div>`; }).join('')}</div>
+        <div style="font-size:9px;letter-spacing:.12em;color:${MP.soft};text-align:center;padding:0 0 12px">点圆点选择显示在小标签上的纪念日 · 点头像可以换</div>`;
+      bind(); tick();
+    };
+    const tick = () => {
+      if (!meetPanel) return; const a = wardrobeAudio; const fill = meetPanel.querySelector('[data-mp-fill]'); if (!fill || !a) return;
+      const dur = Number.isFinite(a.duration) ? a.duration : 0; const pct = dur ? Math.min(100, a.currentTime / dur * 100) : 0;
+      fill.style.width = pct + '%'; meetPanel.querySelector('[data-mp-knob]').style.left = pct + '%';
+      meetPanel.querySelector('[data-mp-cur]').textContent = fmtT(a.currentTime); meetPanel.querySelector('[data-mp-dur]').textContent = fmtT(dur);
+      if (lastPlaying !== !a.paused) render();
+    };
+    const pickAvatar = who => {
+      const box = mpSheet(`${mpHead(who === 'me' ? 'MY AVATAR' : 'TA · AVATAR')}<div style="display:flex;flex-direction:column">${mpBtn('data-a', '从相册选图')}${mpBtn('data-u', '粘贴图片网址')}${mpBtn('data-r', '恢复默认')}${mpBtn('data-x', '取消')}</div><input type="file" accept="image/*" style="display:none">`);
+      const done = v => { if (who === 'me') meetCfg.avatars.me = v; else if (v) meetCfg.avatars.roles[id] = v; else delete meetCfg.avatars.roles[id]; saveMeet(); box.remove(); render(); };
+      const fi = box.querySelector('input'); box.querySelector('[data-a]').onclick = () => fi.click();
+      fi.onchange = async () => { const f = fi.files && fi.files[0]; if (!f) return; try { done(await compressAvatarFile(f)); } catch (e) { showToast('图片读取失败：' + String(e?.message || e).slice(0, 40), 'err'); } };
+      box.querySelector('[data-u]').onclick = () => { const u = (prompt('图片网址（https:// 开头）：') || '').trim(); if (/^https?:\/\//i.test(u)) done(u); };
+      box.querySelector('[data-r]').onclick = () => done('');
+      box.querySelector('[data-x]').onclick = () => box.remove();
+    };
+    const editEvent = evId => {
+      const isMeet = evId === 'meet'; const list = meetCfg.events[id] || (meetCfg.events[id] = []);
+      const cur = isMeet ? { name: '我们认识', date: ymd(meetCfg.dates[id]?.at || Date.now()) } : (list.find(e => e.id === evId) || { name: '', date: ymd(Date.now()), repeat: 'none' });
+      const box = mpSheet(`${mpHead(evId ? (isMeet ? 'FIRST MET' : 'EDIT') : 'NEW ANNIVERSARY')}
+        <div style="padding:14px;display:grid;gap:10px;font-size:12px">
+          ${isMeet ? '' : `<input data-n placeholder="名字，比如：TA 的生日" value="${escapeHtml(cur.name)}" style="${mpInput}">`}
+          <input data-d type="date" value="${escapeHtml(cur.date)}" style="${mpInput}">
+          ${isMeet ? `<div style="color:${MP.mute};line-height:1.6;font-size:11px;letter-spacing:.04em">默认是你们最早一条聊天的日期。清空日期再保存，会恢复自动计算。</div>` : `<label style="display:flex;align-items:center;gap:8px;color:${MP.ink};letter-spacing:.04em"><input data-y type="checkbox" ${cur.repeat === 'yearly' ? 'checked' : ''} style="width:16px;height:16px;margin:0;accent-color:${MP.ink}">每年重复（生日、周年）</label>`}
+        </div>
+        <div style="display:flex">${evId && !isMeet ? mpBtn('data-del', '删除') : ''}${mpBtn('data-cancel', '取消')}${mpBtn('data-ok', '保存', true)}</div>`);
+      box.querySelectorAll('[data-del],[data-cancel],[data-ok]').forEach((b, i) => { if (i) b.style.borderLeft = `1px solid ${MP.line}`; });
+      const del = box.querySelector('[data-del]'); if (del) { del.style.color = '#b0607a'; del.onclick = () => { if (!confirm(`删除「${cur.name}」？`)) return; meetCfg.events[id] = list.filter(e => e.id !== evId); if (meetCfg.pin[id] === evId) delete meetCfg.pin[id]; saveMeet(); box.remove(); render(); meetFor = ''; updateMeetPill(); }; }
+      box.querySelector('[data-cancel]').onclick = () => box.remove();
+      box.querySelector('[data-ok]').onclick = () => {
+        const d = box.querySelector('[data-d]').value;
+        if (isMeet) { if (d) meetCfg.dates[id] = { at: Date.parse(d + 'T00:00:00'), auto: false }; else delete meetCfg.dates[id]; }
+        else { const name = box.querySelector('[data-n]').value.trim(); if (!name || !d) { showToast('请填名字和日期。', 'err'); return; } const item = { id: cur.id || ('e' + Date.now().toString(36)), name: name.slice(0, 20), date: d, repeat: box.querySelector('[data-y]').checked ? 'yearly' : 'none' }; const i = list.findIndex(e => e.id === item.id); if (i >= 0) list[i] = item; else list.push(item); }
+        saveMeet(); box.remove(); if (meetCfg.dates[id]) render(); else closeMeetPanel(); meetFor = ''; updateMeetPill();
+      };
+    };
+    const bind = () => {
+      const q = x => meetPanel.querySelector(x);
+      meetPanel.querySelectorAll('[data-mp-av]').forEach(el => el.onclick = () => pickAvatar(el.dataset.mpAv));
+      q('[data-mp-play]').onclick = async () => { if (!musicTracks.length) { showToast('先在「更多 → 音乐播放器」里加几首歌吧。', 'err'); return; } if (wardrobeAudio.paused) { if (!wardrobeAudio.src) await playMusicAt(musicIndex, true); else { try { await wardrobeAudio.play(); } catch (_) {} } } else wardrobeAudio.pause(); render(); };
+      q('[data-mp-prev]').onclick = () => { if (musicTracks.length) void playMusicAt(musicMode === 'shuffle' ? randomMusicIndex() : stepMusicIndex(-1), true).then(render); };
+      q('[data-mp-next]').onclick = () => { if (musicTracks.length) void playMusicAt(musicMode === 'shuffle' ? randomMusicIndex() : stepMusicIndex(1), true).then(render); };
+      q('[data-mp-bar]').onclick = e => { const a = wardrobeAudio; if (!a || !Number.isFinite(a.duration)) return; const r = e.currentTarget.getBoundingClientRect(); a.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * a.duration; tick(); };
+      q('[data-mp-add]').onclick = () => editEvent('');
+      meetPanel.querySelectorAll('[data-mp-ev]').forEach(row => row.onclick = e => { if (e.target.closest('[data-mp-pin]')) return; editEvent(row.dataset.mpEv); });
+      meetPanel.querySelectorAll('[data-mp-pin]').forEach(b => b.onclick = () => { meetCfg.pin[id] = b.dataset.mpPin; saveMeet(); meetFor = ''; updateMeetPill(); render(); });
+      q('[data-mp-close]').onclick = () => { closeMeetPanel(); updateMeetPill(); };
+    };
+    render();
+    placeMeetPill();
+    if (!musicTracks.length) void loadMusicState().then(() => { if (meetPanel) render(); }).catch(() => {});
+    meetPanelTimer = setInterval(tick, 500);
+    meetFor = ''; updateMeetPill();
+  }
+  async function compressAvatarFile(file) {
+    const src = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result || '')); r.onerror = () => rej(r.error || new Error('读取失败')); r.readAsDataURL(file); });
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('浏览器无法解码这张图片')); i.src = src; });
+    const s = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height); if (!s) throw new Error('图片尺寸无效');
+    const c = document.createElement('canvas'); c.width = c.height = 192; const x = c.getContext('2d');
+    x.drawImage(img, ((img.naturalWidth || img.width) - s) / 2, ((img.naturalHeight || img.height) - s) / 2, s, s, 0, 0, 192, 192);
+    return c.toDataURL('image/jpeg', 0.85);
+  }
+  function celebrateMeet(days, name) {
+    const box = document.createElement('div'); box.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483001;overflow:hidden';
+    const emojis = ['💖', '✨', '🎉', '🌸', '💞', '⭐'];
+    for (let i = 0; i < 40; i++) { const e = document.createElement('span'); e.textContent = emojis[i % emojis.length]; e.style.cssText = `position:absolute;left:${Math.random() * 100}%;top:-10%;font-size:${18 + Math.random() * 18}px;transition:transform ${2.2 + Math.random() * 1.6}s cubic-bezier(.2,.6,.4,1),opacity 3.5s;`; box.appendChild(e); requestAnimationFrame(() => requestAnimationFrame(() => { e.style.transform = `translate(${(Math.random() - .5) * 120}px, ${window.innerHeight * 1.2}px) rotate(${Math.random() * 360}deg)`; e.style.opacity = '0.2'; })); }
+    shadow.appendChild(box); setTimeout(() => box.remove(), 4200);
+    showToast(`🎉 今天是你和 ${name || 'TA'} 认识的第 ${days} 天！`, 'ok');
+  }
   function updateChatTools() {
     const roleId = currentChatRoleId();
     if (chatToolsBar) chatToolsBar.style.display = roleId && chatScrollButtonsOn ? 'flex' : 'none';
     if (roleId || chatBgAppliedTo) applyChatBackground();
+    if (roleId || chatFontAppliedTo) applyChatFont();
+    try { updateMeetPill(); } catch (_) {}
+    try { applySkin(); } catch (_) {}
+    try { updateSleepMode(false); } catch (_) {}
   }
   const CHAT_SCROLL_BUTTONS_KEY = 'mufycard_chat_scroll_buttons_v1';
   let chatScrollButtonsOn = false;
@@ -1004,6 +1623,71 @@
   }
   function chatRoleName(roleId) { const r = scannedRoles.find(x => String(x.id) === String(roleId)); return r?.name || `角色 ${roleId}`; }
   let chatAssistTarget = '', chatAssistQuery = '';
+  function bindChatFontControls(page) {
+    const q = sel => page.querySelector(sel);
+    const preset = q('#ca-font-preset'), size = q('#ca-font-size'), lh = q('#ca-font-lh'), color = q('#ca-font-color'), colorOn = q('#ca-font-color-on'), prev = q('#ca-font-preview');
+    let sync = () => {
+      preset.value = chatFont.preset || ''; size.value = chatFont.size || 0; lh.value = chatFont.lineHeight || 0;
+      q('#ca-font-size-v').textContent = chatFont.size ? `${chatFont.size}px` : '默认'; q('#ca-font-lh-v').textContent = chatFont.lineHeight ? String(chatFont.lineHeight) : '默认';
+      if (chatFont.color) color.value = chatFont.color; colorOn.checked = Boolean(chatFont.color);
+      q('#ca-font-name').textContent = chatFont.fileName ? `已导入：${chatFont.fileName}` : '';
+      const fam = chatFont.preset === 'custom' ? (chatFontFace ? `"${CHAT_FONT_FAMILY}",sans-serif` : '') : (CHAT_FONT_STACKS[chatFont.preset] || '');
+      prev.style.fontFamily = fam; prev.style.fontSize = chatFont.size ? `${chatFont.size}px` : '14px'; prev.style.lineHeight = chatFont.lineHeight ? String(chatFont.lineHeight) : ''; prev.style.color = chatFont.color || '';
+    };
+    sync();
+    preset.onchange = async () => {
+      if (preset.value === 'custom' && !chatFontFace) { const ok = await loadCustomChatFont(); if (!ok) { showToast('还没有导入字体，请先点「导入字体文件」或粘贴链接。', 'err'); preset.value = chatFont.preset || ''; return; } }
+      chatFont.preset = preset.value; saveChatFontSetting(); sync();
+    };
+    size.oninput = () => { const v = Number(size.value); chatFont.size = v >= 10 ? v : 0; sync(); };
+    size.onchange = () => { saveChatFontSetting(); };
+    lh.oninput = () => { const v = Math.round(Number(lh.value) * 10) / 10; chatFont.lineHeight = v >= 1 ? v : 0; sync(); };
+    lh.onchange = () => { saveChatFontSetting(); };
+    color.oninput = () => { if (colorOn.checked) { chatFont.color = color.value; sync(); } };
+    color.onchange = () => { if (colorOn.checked) { chatFont.color = color.value; saveChatFontSetting(); sync(); } };
+    colorOn.onchange = () => { chatFont.color = colorOn.checked ? color.value : ''; saveChatFontSetting(); sync(); };
+    const input = q('#ca-font-input');
+    q('#ca-font-file').onclick = () => input.click();
+    input.onchange = async () => {
+      const f = input.files && input.files[0]; input.value = ''; if (!f) return;
+      if (f.size > 40 * 1024 * 1024) { showToast('字体文件太大（超过 40MB）。', 'err'); return; }
+      q('#ca-font-name').textContent = '正在导入…';
+      try { await storeCustomChatFont(f.name, await f.arrayBuffer()); showToast(`已导入字体：${f.name}`, 'ok'); } catch (e) { showToast('导入失败：' + (e?.message || '不是有效的字体文件'), 'err'); }
+      sync();
+    };
+    q('#ca-font-url-go').onclick = async () => {
+      const url = q('#ca-font-url').value.trim(); if (!/^https?:\/\//i.test(url)) { showToast('请粘贴以 http 开头的字体文件链接。', 'err'); return; }
+      const btn = q('#ca-font-url-go'); btn.disabled = true; btn.textContent = '下载中…';
+      try { const buf = await downloadFontByUrl(url); const name = decodeURIComponent(url.split('?')[0].split('/').pop() || '网络字体'); await storeCustomChatFont(name, buf); q('#ca-font-url').value = ''; showToast(`已导入字体：${name}`, 'ok'); }
+      catch (e) { showToast('导入失败：' + (e?.message || e) + '（需要是字体文件本身的直链，不是网页）', 'err'); }
+      btn.disabled = false; btn.textContent = '导入'; sync();
+    };
+    // 预设列表
+    const renderPresets = () => {
+      const box = q('#ca-fp-list'); if (!box) return;
+      const same = p => p.preset === chatFont.preset && (p.size || 0) === (chatFont.size || 0) && (p.lineHeight || 0) === (chatFont.lineHeight || 0) && (p.color || '') === (chatFont.color || '') && (p.preset !== 'custom' || (p.fontId || '') === (chatFont.fontId || ''));
+      box.innerHTML = chatFontPresets.length ? chatFontPresets.map((p, i) => `<span style="display:inline-flex;align-items:center;border:1px solid ${same(p) ? '#a99cf5' : 'var(--border)'};border-radius:999px;overflow:hidden;background:${same(p) ? '#3d3566' : 'transparent'}"><button type="button" data-fp-use="${i}" style="border:0;border-radius:0;background:transparent;padding:5px 10px">${same(p) ? '✓ ' : ''}${escapeHtml(p.name)}</button><button type="button" data-fp-ren="${i}" title="改名" style="border:0;border-radius:0;background:transparent;padding:5px 6px">✎</button><button type="button" data-fp-del="${i}" title="删除" style="border:0;border-radius:0;background:transparent;padding:5px 8px 5px 4px">×</button></span>`).join('') : '<small style="color:var(--dim);font-size:11px">还没有预设。调好字体后点右上角保存，之后点名字就能切换。</small>';
+      box.querySelectorAll('[data-fp-use]').forEach(b => b.onclick = async () => {
+        const p = chatFontPresets[Number(b.dataset.fpUse)]; if (!p) return;
+        chatFont = { ...chatFont, preset: p.preset || '', size: p.size || 0, lineHeight: p.lineHeight || 0, color: p.color || '', fontId: p.fontId || '', fileName: p.fileName || chatFont.fileName };
+        if (chatFont.preset === 'custom') { const ok = await loadCustomChatFont(); if (!ok) { showToast('这个预设用的字体文件找不到了，请重新导入。', 'err'); } }
+        saveChatFontSetting(); sync(); renderPresets(); showToast(`已切换到「${p.name}」`, 'ok');
+      });
+      box.querySelectorAll('[data-fp-ren]').forEach(b => b.onclick = () => { const p = chatFontPresets[Number(b.dataset.fpRen)]; if (!p) return; const n = (prompt('新名字：', p.name) || '').trim(); if (!n) return; p.name = n.slice(0, 20); saveChatFontPresets(); renderPresets(); });
+      box.querySelectorAll('[data-fp-del]').forEach(b => b.onclick = () => { const p = chatFontPresets[Number(b.dataset.fpDel)]; if (!p || !confirm(`删除预设「${p.name}」？`)) return; chatFontPresets.splice(Number(b.dataset.fpDel), 1); saveChatFontPresets(); renderPresets(); });
+    };
+    q('#ca-fp-save').onclick = () => {
+      const def = chatFont.preset === 'custom' ? (chatFont.fileName || '导入字体').replace(/\.(ttf|otf|woff2?)$/i, '') : (CHAT_FONT_PRESETS.find(x => x[0] === chatFont.preset)?.[1] || '默认').split(/[（ /]/)[0];
+      const name = (prompt('给这套字体设置起个名字：', def) || '').trim(); if (!name) return;
+      const item = { name: name.slice(0, 20), preset: chatFont.preset || '', size: chatFont.size || 0, lineHeight: chatFont.lineHeight || 0, color: chatFont.color || '', fontId: chatFont.preset === 'custom' ? (chatFont.fontId || '') : '', fileName: chatFont.preset === 'custom' ? chatFont.fileName : '' };
+      const i = chatFontPresets.findIndex(p => p.name === item.name);
+      if (i >= 0) { if (!confirm(`已经有叫「${item.name}」的预设，覆盖它吗？`)) return; chatFontPresets[i] = item; } else chatFontPresets.push(item);
+      saveChatFontPresets(); renderPresets(); showToast(`已保存预设「${item.name}」`, 'ok');
+    };
+    const syncOrig = sync; sync = () => { syncOrig(); renderPresets(); };
+    renderPresets();
+    q('#ca-font-reset').onclick = () => { chatFont = { preset: '', size: 0, lineHeight: 0, color: '', fileName: chatFont.fileName, fontId: chatFont.fontId }; saveChatFontSetting(); sync(); showToast('聊天字体已恢复默认。', 'ok'); };
+  }
   function openChatAssistPage() {
     chatAssistTarget = currentChatRoleId() || chatAssistTarget;
     chatAssistQuery = '';
@@ -1020,7 +1704,35 @@
       page.innerHTML = `<div id="chat-assist-root" style="display:contents"><div class="wardrobe-head"><button id="ca-back" type="button">← 返回</button><strong>💬 聊天辅助</strong><span></span></div>
         <div style="flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:12px">
         <section style="${box}"><label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px"><span>一键回顶 / 回底<small style="display:block;color:var(--dim);font-size:11px;margin-top:2px">打开后，网站聊天页右下角会出现 ⤒ 回顶、⤓ 回底 两个按钮</small></span><input id="ca-scroll" type="checkbox" style="width:22px;height:22px;flex:0 0 auto"></label></section>
-        <section style="${box}"><strong style="font-size:13px">聊天背景</strong>
+        <section style="${box}" id="ca-font"><strong style="font-size:13px">🔤 聊天字体<small style="font-weight:400;color:var(--dim);font-size:11px"> · 所有聊天都用，只改消息文字</small></strong>
+          <div style="display:grid;gap:5px"><div style="display:flex;align-items:center;gap:6px"><span style="font-size:12px;flex:1">我的预设</span><button type="button" id="ca-fp-save">＋ 把当前设置存为预设</button></div><div id="ca-fp-list" style="display:flex;flex-wrap:wrap;gap:6px"></div></div>
+          <label style="display:grid;gap:4px;font-size:12px">字体样式<select id="ca-font-preset" style="font-size:16px">${CHAT_FONT_PRESETS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
+          <small style="color:var(--dim);font-size:11px;line-height:1.5">楷体、圆体、仿宋要手机里本来有这个字体才会变（安卓多数没有）；没变的话可以导入字体文件。</small>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><button type="button" id="ca-font-file">导入字体文件</button><input type="file" id="ca-font-input" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2,application/x-font-ttf,application/font-woff" style="display:none"><span id="ca-font-name" style="font-size:11px;color:var(--dim);overflow-wrap:anywhere"></span></div>
+          <div style="display:flex;gap:6px"><input id="ca-font-url" type="url" placeholder="或粘贴字体文件链接（.ttf/.otf/.woff）" style="flex:1;min-width:0;font-size:16px"><button type="button" id="ca-font-url-go">导入</button></div>
+          <label style="display:grid;gap:4px;font-size:12px"><span>字号 <b id="ca-font-size-v"></b></span><input id="ca-font-size" type="range" min="0" max="28" step="1"></label>
+          <label style="display:grid;gap:4px;font-size:12px"><span>行距 <b id="ca-font-lh-v"></b></span><input id="ca-font-lh" type="range" min="0" max="2.6" step="0.1"></label>
+          <div style="display:flex;align-items:center;gap:8px;font-size:12px"><span>字色</span><input id="ca-font-color" type="color" value="#ffffff" style="width:44px;height:30px;padding:0;border:0;background:none"><label style="display:flex;align-items:center;gap:4px"><input id="ca-font-color-on" type="checkbox">使用这个颜色</label></div>
+          <div id="ca-font-preview" style="border:1px dashed var(--border);border-radius:8px;padding:8px;font-size:14px">预览：他低头看了你一眼，笑着说「今天也辛苦了」。</div>
+          <button type="button" id="ca-font-reset">全部恢复默认</button>
+        </section>
+        <section style="${box}" id="ca-sleep"><strong style="font-size:13px">🌙 睡前模式</strong>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px"><input type="checkbox" id="ca-sl-on" style="width:20px;height:20px">开启：到时间后聊天页自动变暗，并定时提醒睡觉</label>
+          <div style="display:flex;gap:8px;align-items:center;font-size:12px">从 <input id="ca-sl-start" type="time" style="font-size:16px"> 到 <input id="ca-sl-end" type="time" style="font-size:16px"></div>
+          <label style="display:grid;gap:4px;font-size:12px"><span>变暗程度 <b id="ca-sl-dim-v"></b></span><input id="ca-sl-dim" type="range" min="0" max="0.7" step="0.05"></label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px"><input type="checkbox" id="ca-sl-warm" style="width:18px;height:18px">暖色护眼（偏黄，像夜灯）</label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px">每隔 <select id="ca-sl-remind" style="font-size:16px"><option value="0">不提醒</option><option value="15">15 分钟</option><option value="30">30 分钟</option><option value="60">1 小时</option></select> 提醒一次</label>
+          <button type="button" id="ca-sl-preview">预览 5 秒</button>
+        </section>
+        <section style="${box}" id="ca-meet"><strong style="font-size:13px">💞 相识纪念日</strong>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px"><input type="checkbox" id="ca-meet-on" style="width:20px;height:20px">在聊天页上方显示「和 TA 认识的第 N 天」小标签</label>
+          <small style="color:var(--dim);font-size:11px;line-height:1.5">点聊天页上的小标签会展开：上面是「一起听歌」（两个头像连着耳机，点头像可以换），下面是纪念日（像倒数日一样，可以自己加生日、周年等，📌 选哪个显示在小标签上）。相识日期默认从最早的聊天记录算出来。</small>
+        </section>
+        <section style="${box}" id="ca-export-sec"><strong style="font-size:13px">📥 导出聊天记录</strong>
+          <small style="color:var(--dim);font-size:11px">导出当前打开的这张卡的对话和存档；其他卡在「角色存档」页每张卡下面也能导出。</small>
+          <button type="button" id="ca-export-cur">📥 导出当前这张卡的聊天</button>
+        </section>
+        <section style="${box}"><strong style="font-size:13px">🖼 聊天背景</strong>
           <div id="ca-current"></div>
           <div id="ca-target"></div>
           <details id="ca-other" style="font-size:12px"><summary style="cursor:pointer;color:var(--dim);padding:4px 0">给其他角色卡设置背景…</summary>
@@ -1028,8 +1740,23 @@
             <div id="ca-role-results" style="display:grid;gap:4px;max-height:200px;overflow:auto"></div></div>
           </details>
         </section>
-        <section style="${box}"><strong style="font-size:13px">已设置背景的卡</strong><div id="ca-list" style="display:grid;gap:6px"></div></section></div></div>`;
+        <section style="${box}"><strong style="font-size:13px">📋 已设置背景的卡</strong><div id="ca-list" style="display:grid;gap:6px"></div></section></div></div>`;
       page.querySelector('#ca-back').onclick = showMorePage;
+      bindChatFontControls(page);
+      { let openSet = {}; try { openSet = JSON.parse(W.localStorage.getItem('mufycard_ca_open_v1') || '{}') || {}; } catch (_) {}
+        page.querySelectorAll('#chat-assist-root section').forEach(sec => { const t = sec.querySelector(':scope > strong'); if (!t) return; const key = (t.childNodes[0]?.textContent || t.textContent).trim().slice(0, 12); if (!openSet[key]) sec.classList.add('ca-collapsed');
+          t.addEventListener('click', () => { sec.classList.toggle('ca-collapsed'); openSet[key] = !sec.classList.contains('ca-collapsed'); try { W.localStorage.setItem('mufycard_ca_open_v1', JSON.stringify(openSet)); } catch (_) {} }); }); }
+      { const g = id => page.querySelector(id); g('#ca-sl-on').checked = !!sleepCfg.on; g('#ca-sl-start').value = sleepCfg.start; g('#ca-sl-end').value = sleepCfg.end; g('#ca-sl-dim').value = sleepCfg.dim; g('#ca-sl-warm').checked = !!sleepCfg.warm; g('#ca-sl-remind').value = String(sleepCfg.remind);
+        const dimV = () => { g('#ca-sl-dim-v').textContent = `${Math.round(sleepCfg.dim * 100)}%`; }; dimV();
+        g('#ca-sl-on').onchange = e => { sleepCfg.on = e.target.checked; saveSleep(); };
+        g('#ca-sl-start').onchange = e => { sleepCfg.start = e.target.value || '23:30'; saveSleep(); };
+        g('#ca-sl-end').onchange = e => { sleepCfg.end = e.target.value || '07:00'; saveSleep(); };
+        g('#ca-sl-dim').oninput = e => { sleepCfg.dim = Number(e.target.value); dimV(); }; g('#ca-sl-dim').onchange = () => saveSleep();
+        g('#ca-sl-warm').onchange = e => { sleepCfg.warm = e.target.checked; saveSleep(); };
+        g('#ca-sl-remind').onchange = e => { sleepCfg.remind = Number(e.target.value); saveSleep(); };
+        g('#ca-sl-preview').onclick = () => { if (!currentChatRoleId()) { showToast('在聊天页才能预览。', 'err'); return; } const was = sleepCfg.on; sleepCfg.on = true; sleepCfg._preview = true; updateSleepMode(true); setTimeout(() => { delete sleepCfg._preview; sleepCfg.on = was; updateSleepMode(true); }, 5000); }; }
+      { const m = page.querySelector('#ca-meet-on'); m.checked = !!meetCfg.on; m.onchange = () => { meetCfg.on = m.checked; saveMeet(); updateMeetPill(); }; }
+      page.querySelector('#ca-export-cur').onclick = () => { const id = currentChatRoleId(); if (!id) { showToast('先打开一张卡的聊天页，再点这里。', 'err'); return; } const r = scannedRoles.find(x => String(x.id) === String(id)) || { id: String(id), name: (document.title || '').replace(/\s*[-|–].*$/, '') || '当前角色' }; void openChatExportDialog(r); };
       const sw = page.querySelector('#ca-scroll'); sw.checked = chatScrollButtonsOn;
       sw.onchange = () => { setChatScrollButtons(sw.checked); showToast(sw.checked ? '已打开一键回顶/回底。' : '已关闭一键回顶/回底。', 'ok'); };
       const search = page.querySelector('#ca-role-search');
@@ -1151,12 +1878,153 @@
       b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); fn(); }); return b; };
     bar.append(mk('⤒', '回到顶部', () => scrollChatTo('top')), mk('⤓', '回到底部', () => scrollChatTo('bottom')));
     shadow.appendChild(bar); chatToolsBar = bar;
-    void Promise.all([loadChatBackgrounds(), loadChatScrollSetting()]).then(() => updateChatTools());
+    void Promise.all([loadChatBackgrounds(), loadChatScrollSetting(), loadChatFontSetting()]).then(() => updateChatTools());
     setTimeout(() => { void locateChatJumpTarget(); }, 1200);
     // 网站是单页应用：切换聊天时地址变化但页面不刷新，定时检查地址与消息区域。
     let lastHref = location.href;
-    setInterval(() => { if (location.href !== lastHref) { lastHref = location.href; chatScroller = null; chatArea = null; } updateChatTools(); }, 1000);
+    setInterval(() => { if (location.href !== lastHref) { lastHref = location.href; chatScroller = null; chatArea = null; chatFontSig = ''; } updateChatTools(); }, 1000);
     W.addEventListener('popstate', () => { chatScroller = null; chatArea = null; updateChatTools(); });
+  }
+  const MUFYCARD_VERSION = '4.4.0';
+  // ================= 4.3.8 v7：面板主题（经典深色 / 磨砂 / 终端） =================
+  const PANEL_THEME_KEY = 'mufycard_panel_theme_v1';
+  const PANEL_THEMES = [['classic', '经典深色', '原来的深色面板'], ['mist', '磨砂', '半透明浅灰磨砂玻璃、细线、字距拉开'], ['term', '终端', '近黑底 + 柔和荧光绿等宽字']];
+  // 面板里所有「卡片 / 按钮 / 输入框」这类有底色的东西，统一换底色。
+  const THEME_SURF = ['button', 'input', 'select', 'textarea', '.row', '.report-item', '.wardrobe-detail', '.wardrobe-card', '.archive-card', '.archive-entry', '.archive-list', '.mask-card', '.mask-form', '.mask-remark', '.chat-results', '.chat-hit', '.command-card', '.more-entry', '.tab-btn', '.search-box', '.toast', '.avatar-cat', '.wardrobe-music', '.wardrobe-noimg', 'section', 'details', '.author-public-card img', '.wardrobe-thumb'];
+  // 内联写死的深色底（#1xxxxx / #2xxxxx / #3xxxxx / #ffffff0x 半透明白）
+  const THEME_INLINE = ['[style*="background:#1"]', '[style*="background:#2"]', '[style*="background:#3"]', '[style*="background: #1"]', '[style*="background: #2"]', '[style*="background: #3"]', '[style*="background:#ffffff0"]', '[style*="background:#ffffff1"]', '[style*="background:#5"]', '[style*="background:#0"]'];
+  const T_SEL = (t, list) => list.map(x => `:host([data-theme="${t}"]) #panel ${x}`).join(',');
+  const PANEL_THEME_CSS = `
+  /* ---------- 磨砂：真正透一点的毛玻璃，靠背景提亮 + 强模糊保证字看得清 ---------- */
+  :host([data-theme="mist"]) { color-scheme: light; }
+  :host([data-theme="mist"]) #panel { background: rgba(246,244,249,.42) !important; -webkit-backdrop-filter: blur(28px) saturate(1.6) brightness(1.45); backdrop-filter: blur(28px) saturate(1.6) brightness(1.45); border: 1px solid rgba(255,255,255,.55) !important; border-radius: 20px !important; box-shadow: 0 16px 44px rgba(20,16,30,.28), inset 0 1px 0 rgba(255,255,255,.7) !important; font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", sans-serif; }
+  :host([data-theme="mist"]) #panel, :host([data-theme="mist"]) #panel * { color: #211d2a !important; -webkit-text-fill-color: #211d2a; text-shadow: none !important; }
+  :host([data-theme="mist"]) #panel input::placeholder, :host([data-theme="mist"]) #panel textarea::placeholder { color: #625c70 !important; -webkit-text-fill-color: #625c70 !important; }
+  ${T_SEL('mist', THEME_SURF)}, ${T_SEL('mist', THEME_INLINE)} { background: rgba(255,255,255,.34) !important; background-image: none !important; border-color: rgba(255,255,255,.55) !important; box-shadow: none !important; }
+  :host([data-theme="mist"]) #panel .wardrobe-detail, :host([data-theme="mist"]) #panel .mask-form { background: rgba(248,246,250,.9) !important; -webkit-backdrop-filter: blur(24px) saturate(1.5) brightness(1.3); backdrop-filter: blur(24px) saturate(1.5) brightness(1.3); border-color: rgba(255,255,255,.7) !important; box-shadow: 0 12px 30px rgba(20,16,30,.22) !important; }
+  :host([data-theme="mist"]) #panel .wardrobe-detail-backdrop, :host([data-theme="mist"]) #panel .mask-modal { background: rgba(40,34,52,.12) !important; }
+  :host([data-theme="mist"]) #panel .header { background: rgba(255,255,255,.16) !important; border-bottom: 1px solid rgba(255,255,255,.4) !important; padding: 8px 12px !important; }
+  :host([data-theme="mist"]) #panel .header .title { font-weight: 500 !important; letter-spacing: .12em; font-size: 12px; }
+  :host([data-theme="mist"]) #panel .export-btn { border-radius: 999px !important; font-size: 10px !important; padding: 3px 10px !important; }
+  :host([data-theme="mist"]) #panel .tabs { border-bottom: 1px solid rgba(255,255,255,.4) !important; gap: 0 !important; padding: 0 10px !important; }
+  :host([data-theme="mist"]) #panel .tab-btn { background: transparent !important; border: 0 !important; border-bottom: 1.5px solid transparent !important; border-radius: 0 !important; font-weight: 500 !important; font-size: 12px !important; letter-spacing: .08em; color: #4f495e !important; -webkit-text-fill-color: #4f495e; padding: 8px 2px !important; }
+  :host([data-theme="mist"]) #panel .tab-btn.active { color: #1a1622 !important; -webkit-text-fill-color: #1a1622; border-bottom-color: #2a2535 !important; }
+  /* 主页不拥挤：上下留空、按钮矮一点、字小一点 */
+  :host([data-theme="mist"]) #panel .toolbar { padding: 8px 12px 8px !important; gap: 6px !important; }
+  :host([data-theme="mist"]) #panel .btn-scan { background: rgba(42,37,53,.78) !important; border-radius: 999px !important; letter-spacing: .24em; font-weight: 500 !important; font-size: 12px !important; padding: 7px 6px !important; }
+  :host([data-theme="mist"]) #panel .btn-scan, :host([data-theme="mist"]) #panel .btn-scan * { color: #f6f4f9 !important; -webkit-text-fill-color: #f6f4f9; }
+  :host([data-theme="mist"]) #panel .btn-pause { background: rgba(42,37,53,.5) !important; border-radius: 0 999px 999px 0 !important; color: #f6f4f9 !important; -webkit-text-fill-color: #f6f4f9; }
+  :host([data-theme="mist"]) #panel .scan-controls.running .btn-scan { border-radius: 999px 0 0 999px !important; }
+  :host([data-theme="mist"]) #panel .btn-auth { border-radius: 999px !important; font-size: 11px !important; padding: 5px 8px !important; margin-top: 0 !important; border-style: dashed !important; }
+  :host([data-theme="mist"]) #panel button { border-radius: 10px; }
+  :host([data-theme="mist"]) #panel .status, :host([data-theme="mist"]) #panel .phase-label { font-size: 10px !important; }
+  :host([data-theme="mist"]) #panel .progress-track { height: 2px !important; background: rgba(42,37,53,.18) !important; border: 0 !important; }
+  :host([data-theme="mist"]) #panel .progress-fill { background: #2a2535 !important; }
+  :host([data-theme="mist"]) #panel .report-slider, :host([data-theme="mist"]) #panel .report-page { background: transparent !important; }
+  :host([data-theme="mist"]) #panel .report { gap: 0 !important; }
+  :host([data-theme="mist"]) #panel .report-item { background: transparent !important; border: 0 !important; border-radius: 10px !important; }
+    :host([data-theme="mist"]) #panel .report-num { font-weight: 400 !important; font-size: 15px !important; }
+  :host([data-theme="mist"]) #panel .report-label { font-size: 9px !important; letter-spacing: .04em; }
+  :host([data-theme="mist"]) #panel .report-item.filter-active { background: rgba(255,255,255,.45) !important; border-radius: 10px !important; }
+  :host([data-theme="mist"]) #panel .search-box { border-radius: 999px !important; padding: 6px 12px !important; }
+  :host([data-theme="mist"]) #panel .role-action-row > button, :host([data-theme="mist"]) #panel .chat-bulk button { font-size: 10.5px !important; min-height: 26px !important; border-radius: 999px !important; padding: 3px 1px !important; letter-spacing: 0 !important; }
+  :host([data-theme="mist"]) #panel .list-container { padding: 10px 12px !important; gap: 8px !important; }
+  :host([data-theme="mist"]) #panel .row, :host([data-theme="mist"]) #panel .archive-card { border-radius: 14px !important; padding: 10px 12px !important; }
+  :host([data-theme="mist"]) #panel .role-name { font-weight: 500 !important; font-size: 13px !important; letter-spacing: .04em; }
+  :host([data-theme="mist"]) #panel .row-meta { font-size: 11px !important; }
+  :host([data-theme="mist"]) #panel small, :host([data-theme="mist"]) #panel .row-meta, :host([data-theme="mist"]) #panel .report-label, :host([data-theme="mist"]) #panel .status, :host([data-theme="mist"]) #panel .progress-caption, :host([data-theme="mist"]) #panel .search-help, :host([data-theme="mist"]) #panel .more-entry small, :host([data-theme="mist"]) #panel .wardrobe-desc, :host([data-theme="mist"]) #panel .chat-hit-ctx { color: #4a4458 !important; -webkit-text-fill-color: #4a4458; }
+  :host([data-theme="mist"]) #panel .role-tag { background: transparent !important; border-color: rgba(42,37,53,.22) !important; border-radius: 999px !important; }
+  :host([data-theme="mist"]) #panel .role-link { color: #4a3f80 !important; -webkit-text-fill-color: #4a3f80; }
+  :host([data-theme="mist"]) #panel .fav-btn { color: #8a8498 !important; -webkit-text-fill-color: #8a8498; }
+  :host([data-theme="mist"]) #panel .fav-btn.is-fav { color: #b8860b !important; -webkit-text-fill-color: #b8860b; }
+  :host([data-theme="mist"]) #panel .role-state.active, :host([data-theme="mist"]) #panel .status.ok { color: #23774a !important; -webkit-text-fill-color: #23774a; border-color: #23774a55 !important; }
+  :host([data-theme="mist"]) #panel .role-state.deleted, :host([data-theme="mist"]) #panel .status.err { color: #a23b3b !important; -webkit-text-fill-color: #a23b3b; border-color: #a23b3b55 !important; }
+  :host([data-theme="mist"]) #panel .role-state.unknown { color: #8f6a1c !important; -webkit-text-fill-color: #8f6a1c; border-color: #8f6a1c55 !important; }
+  :host([data-theme="mist"]) #panel mark { background: #e6d9a8 !important; }
+  :host([data-theme="mist"]) #panel input, :host([data-theme="mist"]) #panel textarea, :host([data-theme="mist"]) #panel select { background: rgba(255,255,255,.45) !important; color-scheme: light; caret-color: #211d2a; }
+  /* 聊天辅助里原来写死了白字深底，这里盖掉 */
+  :host([data-theme="mist"]) #panel #chat-assist-root select, :host([data-theme="mist"]) #panel #chat-assist-root input, :host([data-theme="mist"]) #panel #music-scope { background: rgba(255,255,255,.5) !important; color: #211d2a !important; -webkit-text-fill-color: #211d2a !important; border-color: rgba(42,37,53,.18) !important; color-scheme: light !important; }
+  :host([data-theme="mist"]) #panel #chat-assist-root input::placeholder { color: #625c70 !important; -webkit-text-fill-color: #625c70 !important; }
+  :host([data-theme="mist"]) #panel #chat-assist-root input[type=time]::-webkit-calendar-picker-indicator { filter: none !important; }
+  :host([data-theme="mist"]) #panel input[type=checkbox], :host([data-theme="mist"]) #panel input[type=radio], :host([data-theme="mist"]) #panel input[type=range] { accent-color: #2a2535; background: transparent !important; }
+  :host([data-theme="mist"]) #drag-handle { background: rgba(246,244,249,.4) !important; border: 1px solid rgba(255,255,255,.6) !important; color: #211d2a !important; -webkit-backdrop-filter: blur(16px) saturate(1.5) brightness(1.4); backdrop-filter: blur(16px) saturate(1.5) brightness(1.4); }
+  :host([data-theme="mist"]) #drag-handle * { color: #211d2a !important; }
+  /* ---------- 终端：近黑底 + 低饱和荧光绿字，亮绿只给提示符、当前项、进度 ---------- */
+  :host([data-theme="term"]) #panel { background: #070a08 !important; background-image: repeating-linear-gradient(0deg, rgba(126,224,143,.025) 0 1px, transparent 1px 3px) !important; border: 1px solid #1d2a20 !important; border-radius: 8px !important; box-shadow: 0 14px 34px rgba(0,0,0,.6), 0 0 0 1px rgba(126,224,143,.04), inset 0 0 40px rgba(126,224,143,.03) !important; }
+  :host([data-theme="term"]) #panel, :host([data-theme="term"]) #panel * { color: #a9c7ae !important; -webkit-text-fill-color: #a9c7ae; font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", "Noto Sans Mono CJK SC", monospace !important; text-shadow: none !important; }
+  :host([data-theme="term"]) #panel input::placeholder, :host([data-theme="term"]) #panel textarea::placeholder { color: #4c6352 !important; -webkit-text-fill-color: #4c6352 !important; }
+  ${T_SEL('term', THEME_SURF)}, ${T_SEL('term', THEME_INLINE)} { background: #0b100c !important; background-image: none !important; border-color: #1f2b22 !important; box-shadow: none !important; border-radius: 3px !important; }
+  :host([data-theme="term"]) #panel .wardrobe-detail-backdrop, :host([data-theme="term"]) #panel .mask-modal { background: rgba(0,0,0,.6) !important; }
+  :host([data-theme="term"]) #panel .wardrobe-detail { border: 1px solid #2a3a2d !important; background: #080b09 !important; }
+  :host([data-theme="term"]) #panel .header { background: #0b100c !important; border-bottom: 1px solid #1d2a20 !important; }
+  :host([data-theme="term"]) #panel .header .title { font-size: 12px; font-weight: 500 !important; color: #d6ecd9 !important; -webkit-text-fill-color: #d6ecd9; }
+  :host([data-theme="term"]) #panel .header .title::before { content: "root@mufy:~$ "; color: #7ee08f !important; -webkit-text-fill-color: #7ee08f; font-size: 10px; }
+  :host([data-theme="term"]) #panel .export-btn { background: transparent !important; border-color: #2a3a2d !important; font-size: 10px !important; }
+  :host([data-theme="term"]) #panel .export-btn::before { content: "["; color: #4c6352 !important; -webkit-text-fill-color: #4c6352; } :host([data-theme="term"]) #panel .export-btn::after { content: "]"; color: #4c6352 !important; -webkit-text-fill-color: #4c6352; }
+  :host([data-theme="term"]) #panel .export-btn { border: 0 !important; padding: 2px 2px !important; }
+  :host([data-theme="term"]) #panel .tabs { border-bottom: 1px dashed #1f2b22 !important; gap: 0 !important; }
+  :host([data-theme="term"]) #panel .tab-btn { background: transparent !important; border: 0 !important; border-radius: 0 !important; color: #5e7663 !important; -webkit-text-fill-color: #5e7663; font-weight: 400 !important; font-size: 12px !important; }
+  :host([data-theme="term"]) #panel .tab-btn.active { color: #7ee08f !important; -webkit-text-fill-color: #7ee08f; }
+  :host([data-theme="term"]) #panel .tab-btn.active::before { content: "["; } :host([data-theme="term"]) #panel .tab-btn.active::after { content: "]"; }
+  :host([data-theme="term"]) #panel .toolbar { padding: 8px 12px !important; gap: 6px !important; }
+  :host([data-theme="term"]) #panel .btn-scan { background: rgba(126,224,143,.07) !important; border: 1px solid #3f7a4c !important; border-radius: 3px !important; text-align: center; padding: 7px 10px !important; font-weight: 500 !important; font-size: 12px !important; color: #7ee08f !important; -webkit-text-fill-color: #7ee08f; }
+  :host([data-theme="term"]) #panel .btn-scan::before { content: "> "; }
+  :host([data-theme="term"]) #panel .btn-scan::after { content: "_"; animation: mcBlink 1.1s steps(1) infinite; }
+  :host([data-theme="term"]) #panel .btn-pause { background: #0b100c !important; border: 1px solid #1f2b22 !important; border-left: 0 !important; }
+  @keyframes mcBlink { 50% { opacity: 0; } }
+  :host([data-theme="term"]) #panel .btn-auth { font-size: 11px !important; margin-top: 0 !important; }
+  :host([data-theme="term"]) #panel .status, :host([data-theme="term"]) #panel .phase-label { font-size: 10px !important; }
+  :host([data-theme="term"]) #panel .progress-track { background: #0b100c !important; border: 1px solid #1f2b22 !important; border-radius: 0 !important; height: 6px !important; }
+  :host([data-theme="term"]) #panel .progress-fill { border-radius: 0 !important; background: repeating-linear-gradient(90deg, #7ee08f 0 4px, transparent 4px 6px) !important; }
+  :host([data-theme="term"]) #panel .report { gap: 3px !important; }
+  :host([data-theme="term"]) #panel .report-num { color: #e2f3e5 !important; -webkit-text-fill-color: #e2f3e5; font-weight: 500 !important; }
+  :host([data-theme="term"]) #panel .role-name, :host([data-theme="term"]) #panel strong, :host([data-theme="term"]) #panel b { color: #e2f3e5 !important; -webkit-text-fill-color: #e2f3e5; }
+  :host([data-theme="term"]) #panel .report-item.filter-active { background: rgba(126,224,143,.08) !important; border-color: #3f7a4c !important; }
+  :host([data-theme="term"]) #panel small, :host([data-theme="term"]) #panel .row-meta, :host([data-theme="term"]) #panel .report-label, :host([data-theme="term"]) #panel .status, :host([data-theme="term"]) #panel .progress-caption, :host([data-theme="term"]) #panel .search-help, :host([data-theme="term"]) #panel .more-entry small, :host([data-theme="term"]) #panel .wardrobe-desc, :host([data-theme="term"]) #panel .chat-hit-ctx { color: #61796a !important; -webkit-text-fill-color: #61796a; }
+  :host([data-theme="term"]) #panel .search-box { border-color: #1f2b22 !important; }
+  :host([data-theme="term"]) #panel .role-action-row > button, :host([data-theme="term"]) #panel .chat-bulk button { font-size: 10px !important; padding: 3px 1px !important; letter-spacing: -.02em; }
+  :host([data-theme="term"]) #panel .list-container { padding: 10px 12px !important; gap: 8px !important; }
+  :host([data-theme="term"]) #panel .row { border-left: 2px solid #2f5a3a !important; }
+  :host([data-theme="term"]) #panel .role-tag { border-radius: 2px !important; color: #86a08c !important; -webkit-text-fill-color: #86a08c; }
+  :host([data-theme="term"]) #panel .role-tag::before { content: "#"; color: #3f7a4c !important; -webkit-text-fill-color: #3f7a4c; }
+  :host([data-theme="term"]) #panel .role-link { color: #7ee08f !important; -webkit-text-fill-color: #7ee08f; }
+  :host([data-theme="term"]) #panel .fav-btn { color: #2f3d32 !important; -webkit-text-fill-color: #2f3d32; }
+  :host([data-theme="term"]) #panel .fav-btn.is-fav { color: #e3c56a !important; -webkit-text-fill-color: #e3c56a; }
+  :host([data-theme="term"]) #panel .role-state.active, :host([data-theme="term"]) #panel .status.ok { color: #7ee08f !important; -webkit-text-fill-color: #7ee08f; border-color: #2f5a3a !important; }
+  :host([data-theme="term"]) #panel .role-state.deleted, :host([data-theme="term"]) #panel .status.err { color: #e07a7a !important; -webkit-text-fill-color: #e07a7a; border-color: #e07a7a55 !important; }
+  :host([data-theme="term"]) #panel .role-state.unknown { color: #e3c56a !important; -webkit-text-fill-color: #e3c56a; border-color: #e3c56a55 !important; }
+  :host([data-theme="term"]) #panel mark { background: #2f5a3a !important; color: #e2f3e5 !important; -webkit-text-fill-color: #e2f3e5; }
+  :host([data-theme="term"]) #panel input, :host([data-theme="term"]) #panel textarea, :host([data-theme="term"]) #panel select { background: #080b09 !important; caret-color: #7ee08f; }
+  :host([data-theme="term"]) #panel #chat-assist-root select, :host([data-theme="term"]) #panel #chat-assist-root input, :host([data-theme="term"]) #panel #music-scope { background: #080b09 !important; color: #a9c7ae !important; -webkit-text-fill-color: #a9c7ae !important; border-color: #1f2b22 !important; }
+  :host([data-theme="term"]) #panel input[type=checkbox], :host([data-theme="term"]) #panel input[type=radio], :host([data-theme="term"]) #panel input[type=range] { accent-color: #5fbf73; background: transparent !important; }
+  :host([data-theme="term"]) #drag-handle { background: #070a08cc !important; border: 1px solid #1d2a20 !important; color: #7ee08f !important; }
+  :host([data-theme="term"]) #drag-handle * { color: #7ee08f !important; }
+  :host([data-theme="mist"]) #panel .fav-btn, :host([data-theme="term"]) #panel .fav-btn, :host([data-theme="mist"]) #panel .handle-dots { background: transparent !important; border: 0 !important; }
+  :host([data-theme="mist"]) #panel .header .title, :host([data-theme="term"]) #panel .header .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
+  `;
+  let panelTheme = 'classic';
+  try { const v = W.localStorage.getItem(PANEL_THEME_KEY); if (v) panelTheme = v; } catch (_) {}
+  function applyPanelTheme(t) {
+    panelTheme = PANEL_THEMES.some(x => x[0] === t) ? t : 'classic';
+    if (host) { if (panelTheme === 'classic') host.removeAttribute('data-theme'); else host.setAttribute('data-theme', panelTheme); }
+  }
+  function setPanelTheme(t) { applyPanelTheme(t); try { W.localStorage.setItem(PANEL_THEME_KEY, panelTheme); } catch (_) {} void persistentWrite(PANEL_THEME_KEY, panelTheme); }
+  function openPanelThemeDialog() {
+    const old = panel.querySelector('#theme-overlay'); if (old) old.remove();
+    const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop'; overlay.id = 'theme-overlay';
+    // 小色块用 !important 写在行内，换了主题也保持原样。
+    const sw = { classic: 'background:#1c1c23!important;border:1px solid #3f3f4a!important', mist: 'background:linear-gradient(135deg,rgba(244,242,247,.9),rgba(214,208,224,.75))!important;border:1px solid #fff!important', term: 'background:#0b0e0b!important;border:1px solid #2b3a2b!important' };
+    const mini = { classic: '<i style="background:#8b7bff!important"></i><i style="background:#302a48!important"></i>', mist: '<i style="background:#3a3546!important"></i><i style="background:#ffffffcc!important"></i>', term: '<i style="background:#7ee08f!important;width:55%"></i><i style="background:#a9c7ae55!important"></i>' };
+    overlay.innerHTML = `<section class="wardrobe-detail" style="max-width:360px;width:100%;display:grid;gap:12px;padding:14px">
+      ${dlgHead('面板主题', 'data-th-back')}
+      <div style="display:grid;gap:8px">${PANEL_THEMES.map(([k, n, d]) => `<button type="button" data-th="${k}" style="display:flex;align-items:center;gap:12px;text-align:left;padding:10px;border-radius:12px;${panelTheme === k ? 'outline:2px solid #a99cf5;outline-offset:-2px;' : ''}">
+        <span style="flex:none;width:54px;height:40px;border-radius:8px;${sw[k]};display:flex;flex-direction:column;justify-content:center;gap:4px;padding:0 7px;box-sizing:border-box">${mini[k].replace(/<i style="/g, '<i style="display:block;height:6px;border-radius:3px;')}</span>
+        <span style="flex:1;min-width:0"><b style="font-size:14px">${n}</b><small style="display:block;font-size:11px;margin-top:2px">${d}</small></span>${panelTheme === k ? '<span style="font-size:12px">✓</span>' : ''}</button>`).join('')}</div>
+      <small style="text-align:center;font-size:11px;line-height:1.6">只改这个找卡面板的样子，不影响聊天页。</small>
+    </section>`;
+    panel.appendChild(overlay);
+    overlay.querySelectorAll('[data-th-back]').forEach(b => b.onclick = () => overlay.remove());
+    overlay.querySelectorAll('[data-th]').forEach(b => b.onclick = () => { setPanelTheme(b.dataset.th); openPanelThemeDialog(); });
   }
   async function initUI() {
     host = document.createElement('div');
@@ -1167,6 +2035,9 @@
     const style = document.createElement('style');
     style.textContent = CSS;
     shadow.appendChild(style);
+    const themeStyle = document.createElement('style'); themeStyle.textContent = PANEL_THEME_CSS; shadow.appendChild(themeStyle);
+    applyPanelTheme(panelTheme);
+    void persistentReadAsync(PANEL_THEME_KEY).then(v => { if (v && v !== panelTheme) applyPanelTheme(v); }).catch(() => {});
 
     dragHandle = document.createElement('div');
     dragHandle.id = 'drag-handle';
@@ -1209,6 +2080,7 @@
               <button class="report-item" type="button" data-role-filter="fav-unchatted"><span class="report-num" id="count-fav-unchatted">0</span><span class="report-label">收藏未聊</span></button>
               <button class="report-item" type="button" data-role-filter="fav-chatted"><span class="report-num" id="count-fav-chatted">0</span><span class="report-label">收藏已聊</span></button>
               <button class="report-item" type="button" data-role-filter="trending"><span class="report-num" id="count-trending">0</span><span class="report-label">趋势榜</span></button>
+              <button class="report-item" type="button" data-role-filter="link-only"><span class="report-num" id="count-link-only">?</span><span class="report-label">仅链接</span></button>
             </div>
           </section>
         </div>
@@ -1219,11 +2091,11 @@
           <button id="btn-add-to-folder" type="button" disabled>加入收藏夹</button>
           <button id="author-folder-btn" type="button">自动收藏</button>
         </div>
-        <div class="chat-bulk" id="chat-bulk" hidden><button id="btn-chat-folder-filter" type="button">全部收藏夹</button><button id="btn-chat-hi" type="button">发送 hi</button><button id="btn-chat-hi-stop" type="button" disabled>停止</button><button id="btn-chat-custom" type="button">自定义</button></div>
+        <div class="chat-bulk" id="chat-bulk" hidden><button id="btn-chat-folder-filter" type="button">全部收藏夹</button><button id="btn-chat-hi" type="button">发送 hi</button><button id="btn-chat-hi-stop" type="button" disabled>停止</button><button id="btn-chat-custom" type="button">自定义</button></div><div id="link-only-bar" hidden style="display:grid;gap:5px;padding:6px 8px;font-size:11px;color:var(--dim)"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><button id="btn-link-only" type="button">检测仅链接</button><button id="btn-link-only-stop" type="button" style="display:none">停止</button><span id="link-only-status" style="flex:1;min-width:120px"></span></div></div>
       </div>
       <div class="archive-toolbar" id="archive-toolbar" style="display:none"><div class="chat-search-row"><input class="search-box" id="chat-search-q" type="search" enterkeyhint="search" autocomplete="off" placeholder="搜索聊天记录关键词…" aria-label="搜索聊天记录" /><button type="button" id="chat-search-go">搜索</button></div><input class="search-box" id="archive-search" type="search" placeholder="搜索已扫描角色…（同时决定聊天搜索的范围）" aria-label="搜索存档角色" /><div class="chat-search-row"><button type="button" id="archive-scan">扫描存档</button><button type="button" id="archive-update">更新存档</button></div><div class="status" id="archive-status">「扫描存档」读取全部聊过的卡；「更新存档」只处理新增的卡</div></div>
       <div id="mask-toolbar" style="display:none;gap:6px;flex-direction:column;padding:6px 8px 2px"><input class="search-box" id="mask-search" type="search" placeholder="搜索备注、名称或描述…" /><button class="mask-add-btn" id="mask-refresh-btn" type="button">↻ 扫描/刷新网站面具</button><div style="display:flex;gap:6px"><button class="mask-add-btn" id="mask-add-btn" type="button" style="flex:1">＋ 新增本地面具</button><button class="mask-add-btn" id="mask-import-btn" type="button" style="flex:1">⇧ 导入本地面具</button></div><div class="mask-source-tabs"><button id="mask-view-cached" type="button">已缓存面具</button><button id="mask-view-local" class="active" type="button">本地面具</button></div><div class="status" id="mask-status">本地面具与网站缓存分开显示</div></div>
-      <div id="more-page"><button class="more-entry" data-wardrobe="user">🎀 User 衣柜<small>管理用户自己的穿搭预设</small></button><button class="more-entry" data-wardrobe="char">👔 Char 衣柜<small>管理角色使用的穿搭预设</small></button><button class="more-entry" id="open-music-page">♫ 音乐播放器<small>唱片封面、播放列表与循环模式</small></button><button class="more-entry" id="open-command-page">💲指令库<small>保存、搜索并快速复制聊天指令</small></button><button class="more-entry" id="open-chat-assist-page">💬 聊天辅助<small>一键回顶/回底开关、每张卡的聊天背景</small></button><button class="more-entry" id="open-folder-page">📁 收藏夹<small>搜索收藏夹名字和里面的角色卡、删除收藏夹</small></button><button class="more-entry" id="open-sticker-page">👀 小u表情包<small>分类管理、批量导入与一键复制</small></button><button class="more-entry" id="open-avatar-page">💤小u新头像<small>导入头像、分类整理与拖动排布</small></button><button class="more-entry" id="open-notes-page">📝 善用备忘录<small>自由记录、搜索与置顶</small></button><button class="more-entry" id="open-persona-page">🎭 随机人物生成器<small>以角色关系、身份与性格为主的人设灵感</small></button><button class="more-entry" id="open-link-import">🔗 导入链接<small>粘贴分享链接（可带文字），自动识别有效/无效，勾选后一键收藏</small></button><button class="more-entry" id="open-diag-page">🩺 诊断<small>选择出问题的模块，生成诊断报告，可复制或发到邮箱</small></button></div>
+      <div id="more-page"><button class="more-entry" data-wardrobe="user">🎀 User 衣柜<small>管理用户自己的穿搭预设</small></button><button class="more-entry" data-wardrobe="char">👔 Char 衣柜<small>管理角色使用的穿搭预设</small></button><button class="more-entry" id="open-music-page">♫ 音乐播放器<small>唱片封面、播放列表与循环模式</small></button><button class="more-entry" id="open-command-page">💲指令库<small>保存、搜索并快速复制聊天指令</small></button><button class="more-entry" id="open-chat-assist-page">💬 聊天辅助<small>一键回顶/回底开关、每张卡的聊天背景</small></button><button class="more-entry" id="open-folder-page">📁 收藏夹<small>搜索收藏夹名字和里面的角色卡、删除收藏夹</small></button><button class="more-entry" id="open-sticker-page">👀 小u表情包<small>分类管理、批量导入与一键复制</small></button><button class="more-entry" id="open-avatar-page">💤小u新头像<small>导入头像、分类整理与拖动排布</small></button><button class="more-entry" id="open-notes-page">📝 善用备忘录<small>自由记录、搜索与置顶</small></button><button class="more-entry" id="open-theme-page">🎛 面板主题<small>经典深色 / 磨砂 / 终端，换这个面板的样子</small></button><button class="more-entry" id="open-quotes-page">💗 心动语录<small>聊天里长按选中喜欢的句子就能收藏</small></button><button class="more-entry" id="open-persona-page">🎭 随机人物生成器<small>以角色关系、身份与性格为主的人设灵感</small></button><button class="more-entry" id="open-skin-page">🎨 聊天皮肤<small>给聊天页换一整套颜色、气泡和顶栏，可以自己调、分享给朋友</small></button><button class="more-entry" id="open-card-draw">🎴 今天聊谁<small>从收藏里随机抽一张卡，带翻牌动画</small></button><button class="more-entry" id="open-scan-changes">📋 扫描变化记录<small>每次扫描后，哪些卡新增、失效、恢复了</small></button><button class="more-entry" id="open-author-new">🆕 收藏作者的新卡<small>看你收藏过的作者还有哪些卡你没收藏、没聊过</small></button><button class="more-entry" id="open-link-import">🔗 导入链接<small>粘贴分享链接（可带文字），自动识别有效/无效，勾选后一键收藏</small></button><button class="more-entry" id="open-diag-page">🩺 诊断<small>选择出问题的模块，生成诊断报告，可复制或发到邮箱</small></button><div class="mc-version" style="text-align:center;font-size:10px;letter-spacing:.12em;color:var(--dim);padding:6px 0 14px;opacity:.75">MufyCard v${MUFYCARD_VERSION}</div></div>
       <div id="wardrobe-page"></div>
       <div class="toast" id="mufy-toast" role="status" aria-live="polite"></div>
       <div class="list-container" id="list-container">
@@ -1274,11 +2146,19 @@
     panel.querySelector('#open-persona-page').onclick = openPersonaPage;
     panel.querySelector('#open-diag-page').onclick = openDiagnosisDialog;
     panel.querySelector('#open-link-import').onclick = openLinkImportDialog;
+    panel.querySelector('#open-author-new').onclick = () => void openAuthorNewCardsDialog();
+    panel.querySelector('#open-theme-page').onclick = () => openPanelThemeDialog();
+    panel.querySelector('#open-card-draw').onclick = () => openCardDrawDialog();
+    panel.querySelector('#open-skin-page').onclick = () => openSkinPage();
+    panel.querySelector('#open-quotes-page').onclick = () => void openQuotesPage();
     panel.querySelector('#btn-scan').onclick = () => { if (scanRunning && scanPaused) setScanPaused(false); else if (!scanRunning) runScan(); };
     panel.querySelector('#btn-pause').onclick = () => { if (scanRunning && !scanPaused) setScanPaused(true); };
     panel.querySelector('#btn-update-status').onclick = () => { if (!scanRunning) runUpdateStatus(); };
     // 4.3.3：只重新读取「待确认」卡的详情，不重读列表，最快。
     panel.querySelector('#btn-retry-pending').onclick = () => { if (!scanRunning) runScan('pending'); };
+    panel.querySelector('#btn-link-only').onclick = () => void runLinkOnlyCheck();
+    panel.querySelector('#open-scan-changes').onclick = () => openScanChangesDialog();
+    panel.querySelector('#btn-link-only-stop').onclick = () => { linkOnlyStop = true; };
     panel.querySelector('#mask-add-btn').onclick = () => renderMaskForm();
     panel.querySelector('#mask-import-btn').onclick = importLocalMasksFromFile;
     panel.querySelector('#mask-view-local').onclick = () => setMaskView('local');
@@ -1406,7 +2286,7 @@
   function showExportChooser() {
     const old = panel.querySelector('#export-chooser'); if (old) old.remove();
     const overlay = document.createElement('div'); overlay.id='export-chooser'; overlay.className='wardrobe-detail-backdrop';
-    overlay.innerHTML = `<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center"><strong>选择导出内容</strong><button type="button" data-close>×</button></div><div style="display:grid;gap:8px;margin-top:14px"><button type="button" data-kind="roles">导出角色卡信息（Excel）</button><button type="button" data-kind="masks">导出面具信息（JSON）</button><button type="button" data-kind="wardrobe-user">导出 User 衣柜（Word，可编辑后再导入）</button><button type="button" data-kind="wardrobe-char">导出 Char 衣柜（Word，可编辑后再导入）</button><button type="button" data-kind="wardrobe">导出衣柜完整备份（JSON）</button></div></section>`;
+    overlay.innerHTML = `<section class="wardrobe-detail"><div class="mc-dhead"><span></span><b class="mc-dt">选择导出内容</b><button type="button" data-close>×</button></div><div style="display:grid;gap:8px;margin-top:14px"><button type="button" data-kind="roles">导出角色卡信息（Excel）</button><button type="button" data-kind="masks">导出面具信息（JSON）</button><button type="button" data-kind="wardrobe-user">导出 User 衣柜（Word，可编辑后再导入）</button><button type="button" data-kind="wardrobe-char">导出 Char 衣柜（Word，可编辑后再导入）</button><button type="button" data-kind="wardrobe">导出衣柜完整备份（JSON）</button></div></section>`;
     panel.appendChild(overlay); overlay.querySelector('[data-close]').onclick=()=>overlay.remove(); overlay.addEventListener('click',e=>{if(e.target===overlay)overlay.remove();});
     overlay.querySelector('[data-kind="roles"]').onclick=()=>{overlay.remove();exportRolesToExcel();};
     overlay.querySelector('[data-kind="masks"]').onclick=()=>{overlay.remove();exportMaskInfo();};
@@ -1639,7 +2519,10 @@
   }
   // 4.2.6：详情错误分类。先判断登录问题，避免把「token expired」这类凭证过期误判成角色已删除。
   const DETAIL_AUTH_RE = /HTTP 401|HTTP 403|code=401|code=403|登录凭证|未登录|请先登录|unauthori[sz]ed|forbidden|(?:token|jwt|session).{0,12}(?:expired|invalid)/i;
-  const DETAIL_TERMINAL_RE = /HTTP 404|HTTP 410|code=404|code=410|not found|角色详情不存在|角色不存在|链接已失效|链接失效|已删除|已下架|deleted|expired/i;
+  const DETAIL_TERMINAL_RE = /HTTP 404|HTTP 410|code=404|code=410|not found|角色详情不存在|角色不存在|链接已失效|链接失效|已删除|已下架|被下架|下架|已下线|被删除|已失效|已封禁|被封禁|违规|deleted|expired/i;
+  // 4.3.9：网站列表里直接叫「已下架角色」之类名字的卡，本身就是下架的卡，归到「失效/删除」，不再放「待确认」。
+  const DELISTED_NAME_RE = /^\s*(?:该?角色)?\s*(?:已下架|已删除|已失效|已封禁|已下线|不存在)(?:的?角色)?\s*$/;
+  function markDelistedByName(role) { if (role && (!role.linkStatus || role.linkStatus === 'unknown') && DELISTED_NAME_RE.test(String(role.name || ''))) { role.linkStatus = 'deleted'; role._detailScanned = true; role.detailError = ''; return true; } return false; }
   const DETAIL_RATE_RE = /HTTP 429|code=429|too many|rate.?limit|频繁|过快|稍后再试|限流|HTTP 503|code=503/i;
   function classifyDetailError(message) {
     const msg = String(message || '');
@@ -1653,6 +2536,7 @@
     if (!fresh || !prior) return fresh;
     if (prior.linkStatus === 'active' || prior.linkStatus === 'deleted') fresh.linkStatus = prior.linkStatus;
     if (prior.shareCode && !fresh.shareCode) fresh.shareCode = prior.shareCode;
+    if (typeof prior.linkOnly === 'boolean' && typeof fresh.linkOnly !== 'boolean') { fresh.linkOnly = prior.linkOnly; fresh.linkOnlyAt = prior.linkOnlyAt; }
     if (Array.isArray(prior.tags) && prior.tags.length && !(Array.isArray(fresh.tags) && fresh.tags.length)) fresh.tags = prior.tags;
     if (prior.maskId != null && fresh.maskId == null) { fresh.maskId = prior.maskId; fresh.maskName = prior.maskName; }
     if ((!fresh.authorName || fresh.authorName === '未知作者') && prior.authorName && prior.authorName !== '未知作者') fresh.authorName = prior.authorName;
@@ -1695,6 +2579,8 @@
       return;
     }
     const priorRoleById = new Map(scannedRoles.map(role => [String(role.id), role]));
+    // 4.3.9：扫描前的快照（只记数值，后面角色对象会被改），扫完用来算「变化记录」。
+    const priorSnap = new Map(scannedRoles.map(r => [String(r.id), { name: r.name || '', dead: roleIsDeleted(r), fav: !!r.isFav }]));
     if (forceFreshScan) {
       // 4.2.6：旧列表先只从界面移除；已保存的缓存要等新列表完整读到后才覆盖。
       // 以前一开始就删除缓存，若重新扫描在读列表阶段被打断，刷新后整个列表都会消失。
@@ -1993,6 +2879,7 @@
       }
 
       // ---------- 4.2.6 详情阶段：失败分类 + 限流冷却 + 多轮补扫，结束时不留「无原因的待确认」 ----------
+      let lastDetailProgressAt = Date.now(), lastDetailOkAt = 0;
       let cooldownUntil = 0, rateHits = 0, rateStreak = 0, authFailures = 0, successStreak = 0, lastRateAt = 0, roundsDirty = 0;
       // 4.2.6：自适应限速器。同时最多 4 个详情请求（起步 3 个）；被限流时降到 1 个、短暂冷却，
       // 并拉大请求间隔，之后每次成功逐步缩小间隔、回升并发，避免冷却结束后一窝蜂再次触发限流。
@@ -2021,12 +2908,14 @@
           await sleep(Math.min(1000, cooldownUntil - Date.now()));
         }
       };
-      let uiTimer = 0;
-      const refreshScanUi = () => {
+      let uiTimer = 0, lastListRenderAt = 0;
+      const refreshScanUi = (forceList = false) => {
         uiTimer = 0;
-        if (panel && !panel.hidden && listContainer && listContainer.style.display !== 'none' && ['roles', 'archives', 'masks'].includes(activeTab)) renderActiveTab();
+        // 4.3.8：扫描中不再每秒重画整个列表（卡多时这是最慢的一步，还会拖慢请求）。只更新数字和进度，列表最多 6 秒刷新一次。
+        const listVisible = panel && !panel.hidden && listContainer && listContainer.style.display !== 'none' && ['roles', 'archives', 'masks'].includes(activeTab);
+        if (listVisible && (forceList || Date.now() - lastListRenderAt > 6000)) { lastListRenderAt = Date.now(); renderActiveTab(); populateAuthorSelect(); }
+        else if (forceList) populateAuthorSelect();
         updateReport();
-        populateAuthorSelect();
         progressTick();
       };
       const scheduleScanUi = () => { if (!uiTimer) uiTimer = setTimeout(refreshScanUi, 900); };
@@ -2055,9 +2944,10 @@
           try {
             // 同一作者只请求一次资料（很多卡来自同一作者）。
             const authorKey = String(role.authorId);
-            if (!authorProfileCache.has(authorKey)) authorProfileCache.set(authorKey, apiRequest(`/api/users/profiles?userId=${encodeURIComponent(authorKey)}`).catch(err => { authorProfileCache.delete(authorKey); throw err; }));
+            if (!authorProfileCache.has(authorKey)) authorProfileCache.set(authorKey, (async () => { if (!(await acquireSlot())) throw new Error('扫描已停止'); try { return await apiRequest(`/api/users/profiles?userId=${encodeURIComponent(authorKey)}`); } finally { activeRequests--; } })().catch(err => { authorProfileCache.delete(authorKey); throw err; }));
             const profileData = await authorProfileCache.get(authorKey);
             const profile = profileData?.data?.data || profileData?.data || profileData?.profile || profileData;
+            rememberAuthorUid(profile, authorKey);
             const profileName = [profile?.username, profile?.nickname, profile?.nickName, profile?.name, profile?.displayName]
               .find(v => typeof v === 'string' && v.trim());
             if (profileName && profileName.trim() !== role.name) role.authorName = profileName.trim();
@@ -2077,18 +2967,19 @@
       };
       // 读取一个角色：返回 true 表示得到明确结果（正常/删除），false 表示本轮未能确认，稍后补扫。
       const scanOneRole = async role => {
+        if (markDelistedByName(role)) return true;
         for (let attempt = 0; attempt < 3 && !scanCancelRequested; attempt++) {
           if (!(await acquireSlot())) return false;
           let slotHeld = true;
           const releaseSlot = () => { if (slotHeld) { slotHeld = false; activeRequests--; } };
           try {
-            const detailData = await apiRequest(`/api/characters/get?id=${encodeURIComponent(role.id)}`);
+            const detailData = await apiRequest(`/api/characters/get?id=${encodeURIComponent(role.id)}`, 'GET', null, { timeoutMs: 15000 });
             releaseSlot();
             // 成功后逐步缩小间隔，在网站的限流线附近稳定运行。
             minGap = minGap < 20 ? 0 : minGap * 0.96; rateStreak = 0;
             await applyDetail(role, detailData);
             role._detailScanned = true; role.detailError = ''; role.lastCheckedAt = Date.now();
-            authFailures = 0;
+            authFailures = 0; lastDetailOkAt = Date.now();
             successStreak++;
             if (successStreak >= 10) rateHits = 0;
             if (successStreak >= 25 && detailLimit < MAX_DETAIL_WORKERS && Date.now() - lastRateAt > 20000) { detailLimit++; successStreak = 0; }
@@ -2101,7 +2992,13 @@
             const kind = classifyDetailError(msg);
             if (kind === 'deleted') { role.linkStatus = 'deleted'; role._detailScanned = true; role.detailError = ''; role.lastCheckedAt = Date.now(); return true; }
             role.detailError = msg;
-            if (kind === 'ratelimit') { setCooldown(); attempt--; if (rateHits > 12) return false; continue; }
+            // 4.3.9：超时的卡不在这一轮里反复等（以前一张卡最多要等 1 分钟，看起来像卡住），直接留到下一轮补扫。
+            if (/超时/.test(msg)) { lastDetailProgressAt = Date.now(); return false; }
+            if (kind === 'ratelimit') { setCooldown(); role._rateRetries = (role._rateRetries || 0) + 1; if (role._rateRetries > 6 || rateHits > 12) { role._rateRetries = 0; return false; } attempt--; continue; }
+            if (kind === 'auth' && /HTTP 403|code=403/i.test(msg) && Date.now() - lastDetailOkAt < 60000) {
+              // 别的卡刚刚还能正常读取，只有这张被拒：是这张卡不让看（下架/私密），不是登录问题。
+              role.linkStatus = 'deleted'; role._detailScanned = true; role.detailError = '网站拒绝访问这张卡（可能已下架或设为私密）'; role.lastCheckedAt = Date.now(); return true;
+            }
             if (kind === 'auth') {
               authFailures++;
               authToken = ''; scanStoredAuth();
@@ -2119,32 +3016,46 @@
         }
         return false;
       };
-      const runDetailQueue = async queue => {
+      const runDetailQueue = async (queue, round) => {
         let cursor = 0;
+        // 4.3.9：一段时间没进展时，告诉用户现在在等什么（不是卡死）。
+        lastDetailProgressAt = Date.now();
+        const watchdog = setInterval(() => {
+          if (scanCancelRequested || scanPaused) return;
+          const idle = Date.now() - lastDetailProgressAt; if (idle < 5000) return;
+          const left = queue.filter(r => !r._detailScanned).length;
+          if (cooldownUntil > Date.now()) updateStatus(`网站提示请求太频繁，先暂停 ${Math.ceil((cooldownUntil - Date.now()) / 1000)} 秒再继续（第 ${round + 1} 轮，还剩 ${left} 张）…`);
+          else if (activeRequests > 0) updateStatus(`第 ${round + 1} 轮还剩 ${left} 张：正在等 ${activeRequests} 个请求的网站回应（网站有点慢；超过 15 秒没回应的卡会放到下一轮补扫）…`);
+          else updateStatus(`第 ${round + 1} 轮还剩 ${left} 张，正在处理…`);
+        }, 1000);
         const worker = async () => {
           while (!scanCancelRequested && cursor < queue.length) {
             const role = queue[cursor++];
             if (role._detailScanned) continue;
             await scanOneRole(role);
+            lastDetailProgressAt = Date.now();
             saveScanCacheSoon();
             scheduleScanUi();
           }
         };
-        await Promise.all(Array.from({ length: Math.max(1, Math.min(MAX_DETAIL_WORKERS, queue.length)) }, () => worker()));
-        clearTimeout(uiTimer); refreshScanUi();
+        try { await Promise.all(Array.from({ length: Math.max(1, Math.min(MAX_DETAIL_WORKERS, queue.length)) }, () => worker())); }
+        finally { clearInterval(watchdog); }
+        clearTimeout(uiTimer); refreshScanUi(true);
       };
       // 第 1 轮读全部；之后只补扫未确认的角色，等待时间逐轮拉长。连续两轮毫无进展才停止，不再「失败 8 个就放弃」。
       let pendingQueue = roles.filter(role => !role._detailScanned);
       let stalledRounds = 0;
-      for (let round = 0; round < 8 && pendingQueue.length && !scanCancelRequested; round++) {
+      for (let round = 0; round < 6 && pendingQueue.length && !scanCancelRequested; round++) {
         if (round > 0) {
-          const wait = Math.min(30000, 3000 * Math.pow(2, round - 1));
-          updateStatus(`还有 ${pendingQueue.length} 个角色未确认，${Math.round(wait / 1000)} 秒后进行第 ${round} 轮补扫…`);
-          await sleep(wait);
+          const wait = Math.min(12000, 2000 * Math.pow(2, round - 1));
+          for (let left = Math.ceil(wait / 1000); left > 0 && !scanCancelRequested; left--) {
+            updateStatus(`还有 ${pendingQueue.length} 个角色没读到，${left} 秒后第 ${round} 轮补扫（不是卡住）…`);
+            await sleep(1000);
+          }
           await waitUntilPageReachable();
         }
         const before = pendingQueue.length;
-        await runDetailQueue(pendingQueue);
+        await runDetailQueue(pendingQueue, round);
         pendingQueue = roles.filter(role => !role._detailScanned);
         stalledRounds = pendingQueue.length >= before ? stalledRounds + 1 : 0;
         if (stalledRounds >= 2) break;
@@ -2165,7 +3076,9 @@
       const stillUnknown = unresolved.filter(r => !r.linkStatus || r.linkStatus === 'unknown').length;
       const stale = unresolved.length - stillUnknown;
       const tail = [stillUnknown ? `${stillUnknown} 个待确认` : '', stale ? `${stale} 个沿用上次结果` : ''].filter(Boolean).join('，');
-      updateStatus(tail ? `⚠️ 扫描完成，共 ${roles.length} 个角色；${tail}（列表里能看到原因），可再点「开始扫描」补扫` : `✅ 扫描完成，共 ${roles.length} 个角色`, tail ? 'err' : 'ok');
+      const changeLog = recordScanChanges(priorSnap, roles);
+      const changeText = changeLog ? `；本次变化：${changeLog.summary}（在「更多 → 扫描变化记录」查看）` : '';
+      updateStatus(tail ? `⚠️ 扫描完成，共 ${roles.length} 个角色；${tail}（列表里能看到原因），可再点「开始扫描」补扫${changeText}` : `✅ 扫描完成，共 ${roles.length} 个角色${changeText}`, tail ? 'err' : 'ok');
       notifyScanComplete(roles.length, tail);
     } catch (e) {
       // 读列表阶段失败：把上次的列表放回界面（缓存从未被删除）。
@@ -2232,7 +3145,7 @@
   let musicCategories = []; let musicSelectedIds = new Set(); let musicMultiSelect = false; let musicActiveCategory = '全部'; let musicLyricsTrackId = ''; let musicLyricsTimer = 0;
   // 可在脚本中预置歌曲：{title:'歌曲名', url:'https://.../song.mp3', cover:''}
   const PRESET_MUSIC_TRACKS = [];
-  let musicTracks = []; let musicIndex = 0; let musicPlaybackRequestId = 0; let musicShuffleBag = []; let musicMode = 'sequence'; let musicCover = ''; let musicCoverSize = 35; let musicSeekTimer = 0; let musicRestoreTime = 0; let musicRestorePending = false; let musicSeeking = false; let musicAdvancing = false;
+  let musicPlayScope = '全部'; let musicTracks = []; let musicIndex = 0; let musicPlaybackRequestId = 0; let musicShuffleBag = []; let musicMode = 'sequence'; let musicCover = ''; let musicCoverSize = 35; let musicSeekTimer = 0; let musicRestoreTime = 0; let musicRestorePending = false; let musicSeeking = false; let musicAdvancing = false;
   const emptyWardrobe = () => ({ user: { categories: ['韩系','日系'], items: [] }, char: { categories: ['韩系','日系'], items: [] } });
   function openWardrobeDB() { return new Promise((resolve,reject)=>{ if(!W.indexedDB){reject(new Error('IndexedDB 不可用'));return;} const req=W.indexedDB.open(WARDROBE_DB,1);req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('data'))req.result.createObjectStore('data');};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error); }); }
   async function readWardrobeDB() { const db=await openWardrobeDB(); return new Promise((resolve,reject)=>{const tx=db.transaction('data','readonly');const req=tx.objectStore('data').get('wardrobe');req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error);tx.oncomplete=()=>db.close();}); }
@@ -2272,6 +3185,8 @@
   const LIST_DB='mufycard_lists_db_v1';
   function openListDB(){return new Promise((resolve,reject)=>{if(!W.indexedDB){reject(new Error('IndexedDB 不可用'));return;}const req=W.indexedDB.open(LIST_DB,1);req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('lists'))req.result.createObjectStore('lists');};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
   async function readListRecord(key){const db=await openListDB();return new Promise((resolve,reject)=>{const tx=db.transaction('lists','readonly'),req=tx.objectStore('lists').get(key);req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error);tx.oncomplete=()=>db.close();});}
+  // 4.4.0：存二进制（字体、本地音乐）专用——不经过 JSON，否则文件内容会丢。
+  async function writeBinaryRecord(key,items){const db=await openListDB();return new Promise((resolve,reject)=>{const tx=db.transaction('lists','readwrite');tx.objectStore('lists').put({revision:Date.now(),items},key);tx.oncomplete=()=>{db.close();resolve(true);};tx.onerror=()=>{const e=tx.error;db.close();reject(e);};tx.onabort=()=>{const e=tx.error;db.close();reject(e||new Error('事务中断（可能是手机存储空间不够）'));};});}
   async function writeListRecord(key,items){const db=await openListDB();return new Promise((resolve,reject)=>{const tx=db.transaction('lists','readwrite');tx.objectStore('lists').put({revision:Date.now(),items:JSON.parse(JSON.stringify(items))},key);tx.oncomplete=()=>{db.close();resolve(true);};tx.onerror=()=>{const e=tx.error;db.close();reject(e);};tx.onabort=()=>{const e=tx.error;db.close();reject(e||new Error('事务中断'));};});}
   // 按条目合并而不是“哪份长用哪份”：既不丢数据，也不会让已删除的条目复活。
   function mergeListSources(record,legacyLists){
@@ -2350,7 +3265,7 @@
   function editCommandItem(id,query=''){
     const existing=id?commandItems.find(x=>x.id===id):null;
     const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
-    overlay.innerHTML=`<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>${existing?'编辑指令':'新增指令'}</strong><button type="button" data-close>×</button></div><label>指令名称<input id="command-name" type="text" maxlength="80" placeholder="例如：防止角色 OOC" value="${escapeHtml(existing?.name||'')}"></label><label>指令内容<textarea id="command-text" placeholder="粘贴或输入完整指令……" style="min-height:150px">${escapeHtml(existing?.text||'')}</textarea></label><label>分类（选填）<input id="command-category" type="text" maxlength="40" list="command-category-options" placeholder="例如：OOC、文风、剧情控制" value="${escapeHtml(existing?.category||'')}"><datalist id="command-category-options">${commandCategories().map(c=>`<option value="${escapeHtml(c)}"></option>`).join('')}</datalist></label><div class="detail-actions">${existing?'<button type="button" data-delete>删除</button>':''}<button type="button" data-save>保存</button><button type="button" data-cancel>取消</button></div></section>`;
+    overlay.innerHTML=`<section class="wardrobe-detail"><div class="mc-dhead"><span></span><b class="mc-dt">${existing?'编辑指令':'新增指令'}</b><button type="button" data-close>×</button></div><label>指令名称<input id="command-name" type="text" maxlength="80" placeholder="例如：防止角色 OOC" value="${escapeHtml(existing?.name||'')}"></label><label>指令内容<textarea id="command-text" placeholder="粘贴或输入完整指令……" style="min-height:150px">${escapeHtml(existing?.text||'')}</textarea></label><label>分类（选填）<input id="command-category" type="text" maxlength="40" list="command-category-options" placeholder="例如：OOC、文风、剧情控制" value="${escapeHtml(existing?.category||'')}"><datalist id="command-category-options">${commandCategories().map(c=>`<option value="${escapeHtml(c)}"></option>`).join('')}</datalist></label><div class="detail-actions">${existing?'<button type="button" data-delete>删除</button>':''}<button type="button" data-save>保存</button><button type="button" data-cancel>取消</button></div></section>`;
     panel.appendChild(overlay);const close=()=>overlay.remove();overlay.querySelector('[data-close]').onclick=close;overlay.querySelector('[data-cancel]').onclick=close;
     overlay.querySelector('[data-save]').onclick=async()=>{const name=overlay.querySelector('#command-name').value.trim(),text=overlay.querySelector('#command-text').value.trim(),category=overlay.querySelector('#command-category').value.trim();if(!name||!text){showToast('请填写指令名称和指令内容。','err');return;}const value={id:existing?.id||('cmd-'+Date.now()+'-'+Math.random().toString(16).slice(2)),name,text,category,pinned:!!existing?.pinned,updatedAt:Date.now()};if(existing){const i=commandItems.findIndex(x=>x.id===existing.id);if(i>=0)commandItems[i]=value;}else commandItems.unshift(value);if(await saveCommandItems()){close();if(category)commandCategoryFilter=category;renderCommandPage(query);showToast('指令已保存。','ok');}};
     const del=overlay.querySelector('[data-delete]');if(del)del.onclick=async()=>{if(!confirm(`确定删除指令「${existing.name}」吗？`))return;commandItems=commandItems.filter(x=>x.id!==existing.id);commandSelected.delete(existing.id);if(await saveCommandItems()){close();renderCommandPage(query);showToast('指令已删除。','ok');}};
@@ -2368,7 +3283,7 @@
     const page=panel.querySelector('#wardrobe-page');
     const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
     const counts=c=>stickerData.items.filter(x=>x.category===c).length;
-    overlay.innerHTML=`<section class="wardrobe-detail" style="max-width:360px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>表情包分类管理</strong><button type="button" data-close>×</button></div><p style="font-size:12px;color:#bdbdca">改名只改分类名，里面的表情包不变；删除分类时，里面的表情包会移到「默认」（「默认」分类不能删除）。按住右边的 ≡ 上下拖动可以调整顺序。</p><div style="display:grid;gap:7px">${stickerData.categories.map((c,i)=>`<div data-sort-row="${escapeHtml(c)}" style="display:flex;align-items:center;gap:6px;padding:7px;border:1px solid #484454;border-radius:8px"><span style="overflow-wrap:anywhere;flex:1;min-width:0">${escapeHtml(c)} <small style="color:var(--dim)">(${counts(c)})</small></span><button type="button" data-rename-sticker-cat="${escapeHtml(c)}">改名</button>${c==='默认'?'':`<button type="button" data-delete-sticker-cat="${escapeHtml(c)}">删除</button>`}<span class="drag-handle" data-drag title="按住拖动排序" aria-label="按住拖动排序">≡</span></div>`).join('')}</div></section>`;
+    overlay.innerHTML=`<section class="wardrobe-detail" style="max-width:360px"><div class="mc-dhead"><span></span><b class="mc-dt">表情包分类管理</b><button type="button" data-close>×</button></div><p style="font-size:12px;color:#bdbdca">改名只改分类名，里面的表情包不变；删除分类时，里面的表情包会移到「默认」（「默认」分类不能删除）。按住右边的 ≡ 上下拖动可以调整顺序。</p><div style="display:grid;gap:7px">${stickerData.categories.map((c,i)=>`<div data-sort-row="${escapeHtml(c)}" style="display:flex;align-items:center;gap:6px;padding:7px;border:1px solid #484454;border-radius:8px"><span style="overflow-wrap:anywhere;flex:1;min-width:0">${escapeHtml(c)} <small style="color:var(--dim)">(${counts(c)})</small></span><button type="button" data-rename-sticker-cat="${escapeHtml(c)}">改名</button>${c==='默认'?'':`<button type="button" data-delete-sticker-cat="${escapeHtml(c)}">删除</button>`}<span class="drag-handle" data-drag title="按住拖动排序" aria-label="按住拖动排序">≡</span></div>`).join('')}</div></section>`;
     page.appendChild(overlay);
     overlay.querySelector('[data-close]').onclick=()=>overlay.remove();
     overlay.addEventListener('click',e=>{if(e.target===overlay)overlay.remove();});
@@ -2394,7 +3309,7 @@
   function showStickerImportChoices(){
     const page=panel.querySelector('#wardrobe-page');
     const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
-    overlay.innerHTML=`<section class="wardrobe-detail" style="max-width:360px"><div style="display:flex;justify-content:space-between;align-items:center"><strong>导入表情包</strong><button type="button" data-close>×</button></div><div class="detail-actions" style="display:grid;grid-template-columns:1fr 1fr;margin-top:16px"><button type="button" data-manual>手动导入</button><button type="button" data-file>文件导入</button></div></section>`;
+    overlay.innerHTML=`<section class="wardrobe-detail" style="max-width:360px"><div class="mc-dhead"><span></span><b class="mc-dt">导入表情包</b><button type="button" data-close>×</button></div><div class="detail-actions" style="display:grid;grid-template-columns:1fr 1fr;margin-top:16px"><button type="button" data-manual>手动导入</button><button type="button" data-file>文件导入</button></div></section>`;
     page.appendChild(overlay);overlay.querySelector('[data-close]').onclick=()=>overlay.remove();
     overlay.querySelector('[data-manual]').onclick=()=>{overlay.remove();stickerManualImport();};
     overlay.querySelector('[data-file]').onclick=()=>{overlay.remove();stickerFileImport();};
@@ -2858,7 +3773,7 @@
     const note=noteItems.find(n=>n.id===id);if(!note)return;
     const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
     const cats=noteCategories();
-    overlay.innerHTML=`<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>设置备忘录分类</strong><button type="button" data-close>×</button></div><label>选择分类<select id="note-category-choice" style="width:100%;background:#202027;color:var(--fg);border:1px solid var(--border);border-radius:7px;padding:8px"><option value="">不分类</option>${cats.map(c=>`<option value="${escapeHtml(c)}" ${String(note.category||'')===c?'selected':''}>${escapeHtml(c)}</option>`).join('')}</select></label><label>或新建分类<input id="note-category-new" maxlength="40" placeholder="输入新分类名称"></label><div class="detail-actions"><button type="button" data-save>保存</button><button type="button" data-cancel>取消</button></div></section>`;
+    overlay.innerHTML=`<section class="wardrobe-detail"><div class="mc-dhead"><span></span><b class="mc-dt">设置备忘录分类</b><button type="button" data-close>×</button></div><label>选择分类<select id="note-category-choice" style="width:100%;background:#202027;color:var(--fg);border:1px solid var(--border);border-radius:7px;padding:8px"><option value="">不分类</option>${cats.map(c=>`<option value="${escapeHtml(c)}" ${String(note.category||'')===c?'selected':''}>${escapeHtml(c)}</option>`).join('')}</select></label><label>或新建分类<input id="note-category-new" maxlength="40" placeholder="输入新分类名称"></label><div class="detail-actions"><button type="button" data-save>保存</button><button type="button" data-cancel>取消</button></div></section>`;
     panel.appendChild(overlay);const close=()=>overlay.remove();overlay.querySelector('[data-close]').onclick=close;overlay.querySelector('[data-cancel]').onclick=close;
     overlay.querySelector('[data-save]').onclick=()=>{const created=overlay.querySelector('#note-category-new').value.trim();note.category=created||overlay.querySelector('#note-category-choice').value||'';note.updatedAt=Date.now();saveNotes();close();renderNotesPage(query);showToast(note.category?`已归入「${note.category}」。`:'已设为不分类。','ok');};
   }
@@ -2979,7 +3894,7 @@
   function showWardrobeCategoryManager(){
     const group=wardrobeData[wardrobeType], page=panel.querySelector('#wardrobe-page');
     const overlay=document.createElement('div'); overlay.className='wardrobe-detail-backdrop';
-    overlay.innerHTML=`<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>分类管理</strong><button type="button" data-close>×</button></div><p style="font-size:12px;color:#bdbdca">改名只改分类名，衣服的描述和图片不变、仍在这个分类里。删除分类只会移除分类及衣服与该分类的关联，不会删除衣服、图片或描述。</p><div style="display:grid;gap:7px">${group.categories.length?group.categories.map((c,i)=>`<div data-sort-row="${escapeHtml(c)}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px;border:1px solid #484454;border-radius:8px"><span style="overflow-wrap:anywhere;flex:1;min-width:0">${escapeHtml(c)}</span><button type="button" data-rename-category="${escapeHtml(c)}">改名</button><button type="button" data-delete-category="${escapeHtml(c)}">删除分类</button><span class="drag-handle" data-drag title="按住拖动排序" aria-label="按住拖动排序">≡</span></div>`).join(''):'<div style="font-size:12px;color:#aaaab8">暂无分类</div>'}</div></section>`;
+    overlay.innerHTML=`<section class="wardrobe-detail"><div class="mc-dhead"><span></span><b class="mc-dt">分类管理</b><button type="button" data-close>×</button></div><p style="font-size:12px;color:#bdbdca">改名只改分类名，衣服的描述和图片不变、仍在这个分类里。删除分类只会移除分类及衣服与该分类的关联，不会删除衣服、图片或描述。</p><div style="display:grid;gap:7px">${group.categories.length?group.categories.map((c,i)=>`<div data-sort-row="${escapeHtml(c)}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px;border:1px solid #484454;border-radius:8px"><span style="overflow-wrap:anywhere;flex:1;min-width:0">${escapeHtml(c)}</span><button type="button" data-rename-category="${escapeHtml(c)}">改名</button><button type="button" data-delete-category="${escapeHtml(c)}">删除分类</button><span class="drag-handle" data-drag title="按住拖动排序" aria-label="按住拖动排序">≡</span></div>`).join(''):'<div style="font-size:12px;color:#aaaab8">暂无分类</div>'}</div></section>`;
     page.appendChild(overlay); overlay.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>overlay.remove());
     // 4.3.3：分类排序（顺序会影响筛选下拉框和衣柜页的分类显示顺序）。
     makeDragSortable(overlay,async order=>{group.categories=order.filter(c=>group.categories.includes(c));if(await saveWardrobe()){renderWardrobe();if(!overlay.isConnected)showWardrobeCategoryManager();}});
@@ -3009,7 +3924,7 @@
   function showBulkCategoryDialog(){
     const group=wardrobeData[wardrobeType], ids=[...wardrobeSelectedIds]; if(!ids.length){showToast('请先勾选需要修改的衣服。','err');return;}
     const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
-    overlay.innerHTML=`<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center"><strong>批量修改分类（${ids.length} 件）</strong><button type="button" data-close>×</button></div><label>操作方式<select id="bulk-mode"><option value="add">添加分类（保留原分类）</option><option value="replace">替换分类（清除原分类）</option></select></label><label>选择分类<div id="bulk-cats" style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${group.categories.map(c=>`<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" value="${escapeHtml(c)}" style="width:auto">${escapeHtml(c)}</label>`).join('')}</div></label><div class="detail-actions"><button type="button" data-apply>确认</button><button type="button" data-close>取消</button></div></section>`;
+    overlay.innerHTML=`<section class="wardrobe-detail"><div class="mc-dhead"><span></span><b class="mc-dt">批量修改分类（${ids.length} 件）</b><button type="button" data-close>×</button></div><label>操作方式<select id="bulk-mode"><option value="add">添加分类（保留原分类）</option><option value="replace">替换分类（清除原分类）</option></select></label><label>选择分类<div id="bulk-cats" style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${group.categories.map(c=>`<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" value="${escapeHtml(c)}" style="width:auto">${escapeHtml(c)}</label>`).join('')}</div></label><div class="detail-actions"><button type="button" data-apply>确认</button><button type="button" data-close>取消</button></div></section>`;
     panel.querySelector('#wardrobe-page').appendChild(overlay);overlay.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>overlay.remove());
     overlay.querySelector('[data-apply]').onclick=async()=>{const cats=[...overlay.querySelectorAll('#bulk-cats input:checked')].map(x=>x.value);if(!cats.length){showToast('请至少选择一个分类。','err');return;}const mode=overlay.querySelector('#bulk-mode').value;for(const item of group.items.filter(i=>ids.includes(i.id))){const old=Array.isArray(item.categories)?item.categories:(item.category?[item.category]:[]);item.categories=mode==='replace'?[...cats]:[...new Set([...old,...cats])];delete item.category;}if(await saveWardrobe()){overlay.remove();wardrobeSelectedIds.clear();wardrobeMultiSelect=false;renderWardrobe();}};
   }
@@ -3547,10 +4462,11 @@
     if(loaded.length)musicTracks=loaded.map(t=>({...t,preset:false,lyrics:String(t.lyrics||''),categories:Array.isArray(t.categories)?t.categories:[],favorite:!!t.favorite}));
     musicTracks=[...PRESET_MUSIC_TRACKS.map((t,i)=>({...t,id:t.id||'preset-'+i,preset:true})),...musicTracks];
     try{const raw=W.localStorage.getItem(MUSIC_CATEGORIES_KEY);const cats=raw?JSON.parse(raw):[];musicCategories=Array.isArray(cats)?[...new Set(cats.map(x=>String(x).trim()).filter(Boolean))]:[];}catch(e){musicCategories=[];}
-    try{const raw=W.localStorage.getItem(MUSIC_STATE_KEY);const st=raw?JSON.parse(raw):{};musicIndex=Math.max(0,Math.min(Math.max(0,musicTracks.length-1),Number(st.index)||0));musicMode=['sequence','single','shuffle'].includes(st.mode)?st.mode:'sequence';musicRestoreTime=Math.max(0,Number(st.time)||0);musicCover=W.localStorage.getItem(MUSIC_COVER_KEY)||'';musicCoverSize=Math.min(100,Math.max(25,Number(st.coverSize)||35));}catch(e){console.debug('[MufyCard] 音乐状态读取失败',e);}
-    if(wardrobeAudio){syncMusicNativeLoop();const saved=musicTracks[musicIndex];if(saved?.url&&!wardrobeAudio.src){wardrobeAudio.src=saved.url;musicRestorePending=true;}}
+    try{const raw=W.localStorage.getItem(MUSIC_STATE_KEY);const st=raw?JSON.parse(raw):{};musicIndex=Math.max(0,Math.min(Math.max(0,musicTracks.length-1),Number(st.index)||0));musicMode=['sequence','single','shuffle'].includes(st.mode)?st.mode:'sequence';musicPlayScope=typeof st.scope==='string'&&st.scope?st.scope:'全部';musicRestoreTime=Math.max(0,Number(st.time)||0);musicCover=W.localStorage.getItem(MUSIC_COVER_KEY)||'';musicCoverSize=Math.min(100,Math.max(25,Number(st.coverSize)||35));}catch(e){console.debug('[MufyCard] 音乐状态读取失败',e);}
+    await preloadLocalMusic();
+    if(wardrobeAudio){syncMusicNativeLoop();const saved=musicTracks[musicIndex];const src=saved?getPlayableMusicUrl(saved.url):'';if(src&&!wardrobeAudio.src){wardrobeAudio.src=src;musicRestorePending=true;}}
   }
-  function saveMusicState(){const raw=JSON.stringify({index:musicIndex,mode:musicMode,time:wardrobeAudio?.currentTime||0,coverSize:musicCoverSize});try{W.localStorage.setItem(MUSIC_STATE_KEY,raw);}catch(e){console.debug('[MufyCard] 音乐状态网页存储失败',e);}void mirrorToScriptStorage(MUSIC_STATE_KEY,raw);}
+  function saveMusicState(){const raw=JSON.stringify({index:musicIndex,mode:musicMode,scope:musicPlayScope,time:wardrobeAudio?.currentTime||0,coverSize:musicCoverSize});try{W.localStorage.setItem(MUSIC_STATE_KEY,raw);}catch(e){console.debug('[MufyCard] 音乐状态网页存储失败',e);}void mirrorToScriptStorage(MUSIC_STATE_KEY,raw);}
   function saveCustomTracks(){const raw=JSON.stringify(musicTracks.filter(t=>!t.preset).map(({id,title,url,cover,lyrics,categories,favorite})=>({id,title,url,cover:cover||'',lyrics:lyrics||'',categories:Array.isArray(categories)?categories:[],favorite:!!favorite})));let pageSaved=false;try{W.localStorage.setItem(MUSIC_TRACKS_KEY,raw);pageSaved=W.localStorage.getItem(MUSIC_TRACKS_KEY)===raw;}catch(e){console.warn('[MufyCard] 音乐列表网页存储失败',e);}const gmSaved=mirrorToScriptStorage(MUSIC_TRACKS_KEY,raw);Promise.resolve(gmSaved).then(()=>{if(!pageSaved&&typeof GM==='undefined'&&typeof GM_setValue!=='function')showToast('歌曲列表保存失败：当前浏览器存储空间不足。','err');});}
   // 先立即进入音乐子页面，再异步读取音乐数据；避免 GM 存储读取延迟/异常时点击后毫无反应。
   let musicPageLoadingToken=0;
@@ -3597,7 +4513,7 @@
     const savedWindowScrollX=W.scrollX||0;
     const savedWindowScrollY=W.scrollY||0;
     const current=musicTracks[musicIndex];
-    page.innerHTML=`<div class="wardrobe-head music-player-page"><button id="music-back" type="button">← 返回</button><strong>♫ 音乐播放器</strong><span aria-hidden="true"></span></div><div class="music-player-page" style="padding:8px;overflow:hidden;min-height:0;flex:1;text-align:center"><div id="music-visual-pages" style="position:relative;width:100%;min-height:min(54vw,230px);height:min(42vh,360px);margin:8px auto 16px;perspective:1100px;transform-style:preserve-3d"><div id="music-page-flipper" style="position:absolute;inset:0;transform-style:preserve-3d;transform:rotateY(0deg);transition:transform .72s cubic-bezier(.22,.72,.22,1)"><div id="music-vinyl" class="music-page-face music-vinyl-face" style="width:min(54vw,210px);height:min(54vw,210px);margin:0 auto;border-radius:50%;background:transparent;display:flex;align-items:center;justify-content:center;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotateY(0deg);backface-visibility:hidden;z-index:2"><div id="music-vinyl-disc" style="width:100%;height:100%;border-radius:50%;background:radial-gradient(circle at 34% 27%,#1b1724 0%,#121019 35%,#0d0b13 68%,#09080e 86%,#191324 94%,#0d0b12 100%);display:flex;align-items:center;justify-content:center;box-shadow:0 5px 24px #0008;position:relative;overflow:hidden;animation:${!wardrobeAudio?.paused?'music-spin 4s linear infinite':'none'}"><div id="music-cover-center" aria-hidden="true" style="width:35%;height:35%;border-radius:50%;background:radial-gradient(circle at 32% 28%,#b6a0ed 0%,#8b73cb 42%,#5a467f 78%,#34283f 100%);border:2px solid #282231;box-shadow:inset 0 1px 3px #ffffff24,0 1px 4px #0007;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font-size:13px;position:relative;z-index:1">♫</div><div id="music-cover-art" role="button" tabindex="0" aria-label="自定义唱片图片" title="点击自定义图片" style="position:absolute;inset:0;width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;z-index:2;cursor:pointer;overflow:hidden;background:transparent">${(current?.cover||musicCover)?'<img id="music-cover-image" src="'+escapeHtml(current?.cover||musicCover)+'" alt="唱片图片" style="display:block;width:'+musicCoverSize+'%;height:'+musicCoverSize+'%;max-width:none;object-fit:cover;border-radius:50%;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)">':''}</div></div></div><div id="music-lyrics-stage" aria-hidden="true" class="music-page-face music-lyrics-face" style="display:flex;position:absolute;inset:0;width:100%;height:100%;margin:0;color:inherit;padding:8px 4px;box-sizing:border-box;overflow:hidden;backface-visibility:hidden;flex-direction:column;transform:rotateY(180deg);z-index:1"><div id="music-lyrics-title" style="font-size:15px;font-weight:700;text-align:center;padding:2px 8px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div id="music-lyrics-lines" style="width:100%;height:calc(100% - 34px);min-height:0;flex:1;overflow-y:auto;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:15px;text-align:center;scrollbar-width:none"></div></div></div></div><style>#music-visual-pages{transform-style:preserve-3d;perspective:1200px;touch-action:pan-y;user-select:none;-webkit-user-select:none}#music-page-flipper{transform-style:preserve-3d;will-change:transform}#music-vinyl,#music-lyrics-stage{backface-visibility:hidden}#music-vinyl{display:flex!important;opacity:1!important;visibility:visible!important;width:min(54vw,210px)!important;height:min(54vw,210px)!important;min-height:min(54vw,210px)!important;flex:0 0 auto!important}#music-vinyl-disc{width:min(54vw,210px)!important;height:min(54vw,210px)!important;min-width:0!important;min-height:0!important;flex:0 0 auto!important;flex-shrink:0!important}#music-lyrics-stage{display:flex!important;opacity:1!important;visibility:visible!important;background:transparent!important}#music-visual-pages.is-lyrics #music-vinyl{pointer-events:none}#music-visual-pages:not(.is-lyrics) #music-lyrics-stage{pointer-events:none}#music-vinyl #music-vinyl-disc{animation-play-state:${wardrobeAudio?.paused?'paused':'running'}}#music-lyrics-stage{pointer-events:none}#music-visual-pages.is-lyrics #music-lyrics-stage{pointer-events:auto}#music-lyrics-stage #music-lyrics-lines{position:relative}#music-lyrics-stage [data-lyric-line]{display:grid;touch-action:pan-y;user-select:none;-webkit-user-select:none;grid-template-columns:minmax(0,1fr) 42px;align-items:center;gap:8px;width:100%;text-align:left;cursor:pointer}#music-lyrics-stage .lyric-text{min-width:0;text-align:center}#music-lyrics-stage .lyric-time{font-size:10px;color:var(--dim);opacity:.8;text-align:right;font-variant-numeric:tabular-nums}#music-lyrics-stage [data-lyric-line].active .lyric-time{color:var(--fg);opacity:1}#music-lyrics-stage #music-lyrics-title{position:sticky;top:0;z-index:2;background:var(--panel,#17151e)}@keyframes music-spin{to{transform:rotate(360deg)}}#music-progress{appearance:none;-webkit-appearance:none;height:14px;background:transparent;cursor:pointer;display:block;margin:0 auto}#music-progress::-webkit-slider-runnable-track{height:2px;border-radius:999px;background:linear-gradient(to right,#a894e8 0%,#a894e8 var(--music-pct,0%),#514d5b var(--music-pct,0%),#514d5b 100%)}#music-progress::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:#d8cef9;border:0;margin-top:-4px;box-shadow:0 0 0 2px #17151e}#music-progress::-moz-range-track{height:2px;border-radius:999px;background:#514d5b}#music-progress::-moz-range-progress{height:3px;border-radius:999px;background:#a894e8}#music-progress::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:#d8cef9;border:0}#music-prev,#music-next,#music-play{border:0!important;background:transparent!important;box-shadow:none!important;color:#eee9ff!important;font-size:25px;line-height:1;padding:7px 10px!important;min-width:42px;min-height:40px;border-radius:0!important}#music-play{font-size:27px!important}#music-url-row{display:flex;gap:7px;margin:0 0 12px}#music-url-input{flex:1;min-width:0;background:#252331!important;color:#f4f1ff!important;border:1px solid #514965!important;border-radius:8px;padding:10px 9px!important;font-size:12px}#music-url-import{background:#302a48!important;border:1px solid #665a91!important;color:#f2efff!important;border-radius:8px;padding:8px 10px!important;font-size:12px;white-space:nowrap}#music-mode{background:#252331!important;border:1px solid #514965!important;color:#e7defe!important;border-radius:999px!important;padding:7px 14px!important;font-size:12px!important;box-shadow:none!important}.wardrobe-detail-backdrop .wardrobe-detail .detail-actions button{background:#302a48!important;color:#f2efff!important;border:1px solid #665a91!important;box-shadow:none!important}#music-list button[data-edit-track]{background:#302a48!important;color:#f2efff!important;border:1px solid #665a91!important;border-radius:7px!important;padding:6px 10px!important;box-shadow:none!important;font-size:11px!important}#music-list button[data-favorite-track]{background:transparent!important;box-shadow:none!important}#music-list button[data-delete-track]{border:0!important;background:transparent!important;box-shadow:none!important;color:#fff!important;font-size:22px;line-height:1;padding:3px 8px!important;min-width:34px}</style><div id="music-current-title" style="font-size:16px;font-weight:700;overflow-wrap:anywhere">${escapeHtml(current?.title||'尚未选择歌曲')}</div><div id="music-time" style="font-size:11px;color:#aaa;margin:8px 0">00:00 / 00:00</div><input id="music-progress" type="range" min="0" max="1000" value="0" aria-label="播放进度" style="width:100%;accent-color:#a894e8"><div style="display:flex;justify-content:center;align-items:center;gap:10px;margin:12px 0"><button id="music-prev" type="button" aria-label="上一首" title="上一首">‹‹</button><button id="music-play" type="button" aria-label="${wardrobeAudio?.paused?'播放':'暂停'}" title="${wardrobeAudio?.paused?'播放':'暂停'}">${wardrobeAudio?.paused?'▶':'Ⅱ'}</button><button id="music-next" type="button" aria-label="下一首" title="下一首">››</button></div><div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button id="music-mode" type="button">${musicMode==='sequence'?'⇢ 顺序播放':musicMode==='single'?'① 单曲循环':'🔀 随机播放'}</button></div><div id="music-url-row"><input id="music-url-input" type="url" placeholder="粘贴音乐 URL…" aria-label="音乐 URL"><button id="music-url-import" type="button">导入音乐 URL</button></div><div id="music-status" aria-live="polite" style="display:none"></div><div style="text-align:left;border-top:1px solid #484454;padding-top:10px"><div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><strong style="flex:1;min-width:90px">播放列表（${musicTracks.length}）</strong><button id="music-multi-toggle" type="button" style="font-size:11px;padding:5px 8px">${musicMultiSelect?'退出多选':'多选'}</button><button id="music-category-manage" type="button" style="font-size:11px;padding:5px 7px">管理分类</button><button id="music-add-category" type="button" style="font-size:11px;padding:5px 7px" ${musicMultiSelect?'':'disabled title="请先开启多选"'}>批量分类</button>${musicMultiSelect?'<button id="music-select-all" type="button" style="font-size:11px;padding:5px 7px">全选</button><button id="music-bulk-delete" type="button" style="font-size:11px;padding:5px 7px">批量删除</button>':''}</div><div id="music-category-filter" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${['全部','收藏夹',...musicCategories.filter(c=>c!=='收藏夹')].map(c=>`<button type="button" data-music-cat="${escapeHtml(c)}" style="border:1px solid #514965;border-radius:999px;padding:4px 9px;background:${musicActiveCategory===c?'#554574':'#252331'};color:#eee;font-size:11px">${escapeHtml(c)}</button>`).join('')}</div><div id="music-list" style="display:grid;gap:6px;margin-top:8px">${musicTracks.map((t,i)=>({t,i})).filter(({t})=>musicActiveCategory==='全部'||(musicActiveCategory==='收藏夹'?!!t.favorite:(t.categories||[]).includes(musicActiveCategory))).map(({t,i})=>`<div class="music-track-row ${String(t.lyrics||'').trim()?'has-lyrics':''} ${i===musicIndex?'is-playing':''}" data-track-row="${i}" style="padding:0;border:1px solid ${i===musicIndex?'var(--accent,#b86670)':'var(--border)'};border-radius:8px;background:${i===musicIndex?'rgba(184,102,112,.18)':'transparent'};opacity:${i===musicIndex?'1':'.78'}"><div class="music-track-main" style="padding:7px">${musicMultiSelect?`<input type="checkbox" data-music-select="${i}" aria-label="选择歌曲" ${musicSelectedIds.has(String(t.id))?'checked':''}>`:''}<button type="button" data-play-track="${i}" style="flex:1;text-align:left;border:0;background:transparent;min-width:0;overflow-wrap:anywhere;color:#eee">${i===musicIndex?'♫ ':''}${escapeHtml(t.title||'未命名歌曲')}${t.preset?' · 预设':''}${(t.categories||[]).length?`<small style="display:block;color:#aaa">${escapeHtml(t.categories.join(' · '))}</small>`:''}</button><button type="button" data-favorite-track="${i}" aria-label="${t.favorite?'取消收藏':'收藏歌曲'}" title="${t.favorite?'取消收藏':'收藏歌曲'}" style="border:0;background:transparent;color:${t.favorite?'var(--accent,#b86670)':'var(--dim)'};padding:4px 7px;font-size:18px">${t.favorite?'♥':'♡'}</button>${!t.preset?`<button type="button" data-edit-track="${i}" title="编辑歌曲与歌词">编辑</button>`:''}</div></div>`).join('')||'<div style="color:#aaa;font-size:12px">当前分类暂无歌曲。</div>'}</div><div id="music-lyrics-panel" aria-hidden="true" style="display:none"></div></div></div>`;
+    page.innerHTML=`<div class="wardrobe-head music-player-page"><button id="music-back" type="button">← 返回</button><strong>♫ 音乐播放器</strong><span aria-hidden="true"></span></div><div class="music-player-page" style="padding:8px;overflow:hidden;min-height:0;flex:1;text-align:center"><div id="music-visual-pages" style="position:relative;width:100%;min-height:min(54vw,230px);height:min(42vh,360px);margin:8px auto 16px;perspective:1100px;transform-style:preserve-3d"><div id="music-page-flipper" style="position:absolute;inset:0;transform-style:preserve-3d;transform:rotateY(0deg);transition:transform .72s cubic-bezier(.22,.72,.22,1)"><div id="music-vinyl" class="music-page-face music-vinyl-face" style="width:min(54vw,210px);height:min(54vw,210px);margin:0 auto;border-radius:50%;background:transparent;display:flex;align-items:center;justify-content:center;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotateY(0deg);backface-visibility:hidden;z-index:2"><div id="music-vinyl-disc" style="width:100%;height:100%;border-radius:50%;background:radial-gradient(circle at 34% 27%,#1b1724 0%,#121019 35%,#0d0b13 68%,#09080e 86%,#191324 94%,#0d0b12 100%);display:flex;align-items:center;justify-content:center;box-shadow:0 5px 24px #0008;position:relative;overflow:hidden;animation:${!wardrobeAudio?.paused?'music-spin 4s linear infinite':'none'}"><div id="music-cover-center" aria-hidden="true" style="width:35%;height:35%;border-radius:50%;background:radial-gradient(circle at 32% 28%,#b6a0ed 0%,#8b73cb 42%,#5a467f 78%,#34283f 100%);border:2px solid #282231;box-shadow:inset 0 1px 3px #ffffff24,0 1px 4px #0007;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font-size:13px;position:relative;z-index:1">♫</div><div id="music-cover-art" role="button" tabindex="0" aria-label="自定义唱片图片" title="点击自定义图片" style="position:absolute;inset:0;width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;z-index:2;cursor:pointer;overflow:hidden;background:transparent">${(current?.cover||musicCover)?'<img id="music-cover-image" src="'+escapeHtml(current?.cover||musicCover)+'" alt="唱片图片" style="display:block;width:'+musicCoverSize+'%;height:'+musicCoverSize+'%;max-width:none;object-fit:cover;border-radius:50%;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)">':''}</div></div></div><div id="music-lyrics-stage" aria-hidden="true" class="music-page-face music-lyrics-face" style="display:flex;position:absolute;inset:0;width:100%;height:100%;margin:0;color:inherit;padding:8px 4px;box-sizing:border-box;overflow:hidden;backface-visibility:hidden;flex-direction:column;transform:rotateY(180deg);z-index:1"><div id="music-lyrics-title" style="font-size:15px;font-weight:700;text-align:center;padding:2px 8px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div id="music-lyrics-lines" style="width:100%;height:calc(100% - 34px);min-height:0;flex:1;overflow-y:auto;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:15px;text-align:center;scrollbar-width:none"></div></div></div></div><style>#music-visual-pages{transform-style:preserve-3d;perspective:1200px;touch-action:pan-y;user-select:none;-webkit-user-select:none}#music-page-flipper{transform-style:preserve-3d;will-change:transform}#music-vinyl,#music-lyrics-stage{backface-visibility:hidden}#music-vinyl{display:flex!important;opacity:1!important;visibility:visible!important;width:min(54vw,210px)!important;height:min(54vw,210px)!important;min-height:min(54vw,210px)!important;flex:0 0 auto!important}#music-vinyl-disc{width:min(54vw,210px)!important;height:min(54vw,210px)!important;min-width:0!important;min-height:0!important;flex:0 0 auto!important;flex-shrink:0!important}#music-lyrics-stage{display:flex!important;opacity:1!important;visibility:visible!important;background:transparent!important}#music-visual-pages.is-lyrics #music-vinyl{pointer-events:none}#music-visual-pages:not(.is-lyrics) #music-lyrics-stage{pointer-events:none}#music-vinyl #music-vinyl-disc{animation-play-state:${wardrobeAudio?.paused?'paused':'running'}}#music-lyrics-stage{pointer-events:none}#music-visual-pages.is-lyrics #music-lyrics-stage{pointer-events:auto}#music-lyrics-stage #music-lyrics-lines{position:relative}#music-lyrics-stage [data-lyric-line]{display:grid;touch-action:pan-y;user-select:none;-webkit-user-select:none;grid-template-columns:minmax(0,1fr) 42px;align-items:center;gap:8px;width:100%;text-align:left;cursor:pointer}#music-lyrics-stage .lyric-text{min-width:0;text-align:center}#music-lyrics-stage .lyric-time{font-size:10px;color:var(--dim);opacity:.8;text-align:right;font-variant-numeric:tabular-nums}#music-lyrics-stage [data-lyric-line].active .lyric-time{color:var(--fg);opacity:1}#music-lyrics-stage #music-lyrics-title{position:sticky;top:0;z-index:2;background:var(--panel,#17151e)}@keyframes music-spin{to{transform:rotate(360deg)}}#music-progress{appearance:none;-webkit-appearance:none;height:14px;background:transparent;cursor:pointer;display:block;margin:0 auto}#music-progress::-webkit-slider-runnable-track{height:2px;border-radius:999px;background:linear-gradient(to right,#a894e8 0%,#a894e8 var(--music-pct,0%),#514d5b var(--music-pct,0%),#514d5b 100%)}#music-progress::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:#d8cef9;border:0;margin-top:-4px;box-shadow:0 0 0 2px #17151e}#music-progress::-moz-range-track{height:2px;border-radius:999px;background:#514d5b}#music-progress::-moz-range-progress{height:3px;border-radius:999px;background:#a894e8}#music-progress::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:#d8cef9;border:0}#music-prev,#music-next,#music-play{border:0!important;background:transparent!important;box-shadow:none!important;color:#eee9ff!important;font-size:25px;line-height:1;padding:7px 10px!important;min-width:42px;min-height:40px;border-radius:0!important}#music-play{font-size:27px!important}#music-url-row{display:flex;gap:7px;margin:0 0 12px}#music-url-input{flex:1;min-width:0;background:#252331!important;color:#f4f1ff!important;border:1px solid #514965!important;border-radius:8px;padding:10px 9px!important;font-size:12px}#music-url-import{background:#302a48!important;border:1px solid #665a91!important;color:#f2efff!important;border-radius:8px;padding:8px 10px!important;font-size:12px;white-space:nowrap}#music-mode{background:#252331!important;border:1px solid #514965!important;color:#e7defe!important;border-radius:999px!important;padding:7px 14px!important;font-size:12px!important;box-shadow:none!important}.wardrobe-detail-backdrop .wardrobe-detail .detail-actions button{background:#302a48!important;color:#f2efff!important;border:1px solid #665a91!important;box-shadow:none!important}#music-list button[data-edit-track]{background:#302a48!important;color:#f2efff!important;border:1px solid #665a91!important;border-radius:7px!important;padding:6px 10px!important;box-shadow:none!important;font-size:11px!important}#music-list button[data-favorite-track]{background:transparent!important;box-shadow:none!important}#music-list button[data-delete-track]{border:0!important;background:transparent!important;box-shadow:none!important;color:#fff!important;font-size:22px;line-height:1;padding:3px 8px!important;min-width:34px}</style><div id="music-current-title" style="font-size:16px;font-weight:700;overflow-wrap:anywhere">${escapeHtml(current?.title||'尚未选择歌曲')}</div><div id="music-time" style="font-size:11px;color:#aaa;margin:8px 0">00:00 / 00:00</div><input id="music-progress" type="range" min="0" max="1000" value="0" aria-label="播放进度" style="width:100%;accent-color:#a894e8"><div style="display:flex;justify-content:center;align-items:center;gap:10px;margin:12px 0"><button id="music-prev" type="button" aria-label="上一首" title="上一首">‹‹</button><button id="music-play" type="button" aria-label="${wardrobeAudio?.paused?'播放':'暂停'}" title="${wardrobeAudio?.paused?'播放':'暂停'}">${wardrobeAudio?.paused?'▶':'Ⅱ'}</button><button id="music-next" type="button" aria-label="下一首" title="下一首">››</button></div><div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button id="music-mode" type="button">${musicMode==='sequence'?'⇢ 顺序播放':musicMode==='single'?'① 单曲循环':'🔀 随机播放'}</button><label style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--dim)">只播<select id="music-scope" style="font-size:16px;max-width:150px">${['全部','♥',...musicCategories.filter(c=>c&&c!=='全部')].map(c=>`<option value="${escapeHtml(c)}" ${c===musicPlayScope?'selected':''}>${c==='全部'?'全部歌曲':c==='♥'?'♥ 喜欢':escapeHtml(c)}</option>`).join('')}${musicPlayScope!=='全部'&&musicPlayScope!=='♥'&&!musicCategories.includes(musicPlayScope)?`<option value="${escapeHtml(musicPlayScope)}" selected>${escapeHtml(musicPlayScope)}</option>`:''}</select></label></div><div id="music-url-row"><input id="music-url-input" type="url" placeholder="粘贴音乐 URL…" aria-label="音乐 URL"><button id="music-url-import" type="button">导入音乐 URL</button></div><div style="display:flex;gap:6px;align-items:center;margin-top:6px"><button id="music-file-import" type="button" style="flex:1">📂 从手机导入音频文件</button><input id="music-file-input" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" multiple style="display:none"></div><div id="music-status" aria-live="polite" style="display:none"></div><div style="text-align:left;border-top:1px solid #484454;padding-top:10px"><div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><strong style="flex:1;min-width:90px">播放列表（${musicTracks.length}）</strong><button id="music-multi-toggle" type="button" style="font-size:11px;padding:5px 8px">${musicMultiSelect?'退出多选':'多选'}</button><button id="music-category-manage" type="button" style="font-size:11px;padding:5px 7px">管理分类</button><button id="music-add-category" type="button" style="font-size:11px;padding:5px 7px" ${musicMultiSelect?'':'disabled title="请先开启多选"'}>批量分类</button>${musicMultiSelect?'<button id="music-select-all" type="button" style="font-size:11px;padding:5px 7px">全选</button><button id="music-bulk-delete" type="button" style="font-size:11px;padding:5px 7px">批量删除</button>':''}</div><div id="music-category-filter" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${['全部','收藏夹',...musicCategories.filter(c=>c!=='收藏夹')].map(c=>`<button type="button" data-music-cat="${escapeHtml(c)}" style="border:1px solid #514965;border-radius:999px;padding:4px 9px;background:${musicActiveCategory===c?'#554574':'#252331'};color:#eee;font-size:11px">${escapeHtml(c)}</button>`).join('')}</div><div id="music-list" style="display:grid;gap:6px;margin-top:8px">${musicTracks.map((t,i)=>({t,i})).filter(({t})=>musicActiveCategory==='全部'||(musicActiveCategory==='收藏夹'?!!t.favorite:(t.categories||[]).includes(musicActiveCategory))).map(({t,i})=>`<div class="music-track-row ${String(t.lyrics||'').trim()?'has-lyrics':''} ${i===musicIndex?'is-playing':''}" data-track-row="${i}" style="padding:0;border:1px solid ${i===musicIndex?'var(--accent,#b86670)':'var(--border)'};border-radius:8px;background:${i===musicIndex?'rgba(184,102,112,.18)':'transparent'};opacity:${i===musicIndex?'1':'.78'}"><div class="music-track-main" style="padding:7px">${musicMultiSelect?`<input type="checkbox" data-music-select="${i}" aria-label="选择歌曲" ${musicSelectedIds.has(String(t.id))?'checked':''}>`:''}<button type="button" data-play-track="${i}" style="flex:1;text-align:left;border:0;background:transparent;min-width:0;overflow-wrap:anywhere;color:#eee">${i===musicIndex?'♫ ':''}${escapeHtml(t.title||'未命名歌曲')}${t.preset?' · 预设':''}${(t.categories||[]).length?`<small style="display:block;color:#aaa">${escapeHtml(t.categories.join(' · '))}</small>`:''}</button><button type="button" data-favorite-track="${i}" aria-label="${t.favorite?'取消收藏':'收藏歌曲'}" title="${t.favorite?'取消收藏':'收藏歌曲'}" style="border:0;background:transparent;color:${t.favorite?'var(--accent,#b86670)':'var(--dim)'};padding:4px 7px;font-size:18px">${t.favorite?'♥':'♡'}</button>${!t.preset?`<button type="button" data-edit-track="${i}" title="编辑歌曲与歌词">编辑</button>`:''}</div></div>`).join('')||'<div style="color:#aaa;font-size:12px">当前分类暂无歌曲。</div>'}</div><div id="music-lyrics-panel" aria-hidden="true" style="display:none"></div></div></div>`;
     // 4.1.16：唱片整页与歌词整页左右并排，拖动时页面位置实时跟随手指。
     try {
       const body=page.querySelector('.music-player-page:not(.wardrobe-head)');
@@ -3639,7 +4555,7 @@
     const coverImage=page.querySelector('#music-cover-image');if(coverImage)coverImage.onerror=()=>{coverImage.remove();if(coverArt)coverArt.textContent='图片加载失败';showToast('图片已保存，但当前浏览器无法读取该图片数据。','err');};
     const openCoverMenu=()=>{
       const menu=document.createElement('div');menu.className='wardrobe-detail-backdrop';
-      menu.innerHTML=`<section class="wardrobe-detail" style="max-width:330px"><div style="display:flex;justify-content:space-between;align-items:center"><strong>全局默认唱片中心图片</strong><button type="button" data-close>×</button></div><div style="display:grid;gap:10px;margin-top:14px"><button type="button" data-import-cover>导入图片</button><label style="font-size:12px;color:#d7d3e2">图片覆盖唱片比例：<span id="cover-size-label">${musicCoverSize}%</span><input id="cover-size-range" type="range" min="25" max="100" step="1" value="${musicCoverSize}" style="width:100%"></label><button type="button" data-reset-cover>恢复默认</button></div></section>`;
+      menu.innerHTML=`<section class="wardrobe-detail" style="max-width:330px"><div class="mc-dhead"><span></span><b class="mc-dt">全局默认唱片中心图片</b><button type="button" data-close>×</button></div><div style="display:grid;gap:10px;margin-top:14px"><button type="button" data-import-cover>导入图片</button><label style="font-size:12px;color:#d7d3e2">图片覆盖唱片比例：<span id="cover-size-label">${musicCoverSize}%</span><input id="cover-size-range" type="range" min="25" max="100" step="1" value="${musicCoverSize}" style="width:100%"></label><button type="button" data-reset-cover>恢复默认</button></div></section>`;
       page.appendChild(menu);menu.querySelector('[data-close]').onclick=()=>menu.remove();menu.addEventListener('click',e=>{if(e.target===menu)menu.remove();});
       const range=menu.querySelector('#cover-size-range');range.oninput=()=>{musicCoverSize=Number(range.value);menu.querySelector('#cover-size-label').textContent=musicCoverSize+'%';const img=coverArt?.querySelector('#music-cover-image');if(img){img.style.width=musicCoverSize+'%';img.style.height=musicCoverSize+'%';}saveMusicState();};
       menu.querySelector('[data-import-cover]').onclick=()=>{const input=document.createElement('input');input.type='file';input.accept='image/*';input.onchange=async()=>{const file=input.files&&input.files[0];if(!file)return;if(!String(file.type||'').toLowerCase().startsWith('image/')){showToast('请选择图片文件。','err');return;}if(file.size>25*1024*1024){showToast('原始图片超过 25MB，请选择较小文件。','err');return;}try{const dataUrl=await compressMusicCoverFile(file);await saveMusicCoverToDB(dataUrl);musicCover=dataUrl;musicCoverSize=Math.max(25,Math.min(100,musicCoverSize||35));menu.remove();renderMusicPage();showToast('全局默认唱片中心图片已保存。','ok');}catch(err){console.error('[MufyCard] 唱片图片保存失败',err);showToast('图片导入失败：'+(err&&err.message?err.message:'本地存储不可用'), 'err');}};input.click();};
@@ -3648,10 +4564,12 @@
     if(coverArt){coverArt.onclick=openCoverMenu;coverArt.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCoverMenu();}};}
     // 播放按钮采用4.1.1正式版的逐元素绑定方式，点击列表歌曲立即切歌并播放。
     page.querySelectorAll('[data-play-track]').forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();if(!musicMultiSelect)void playMusicAt(Number(b.dataset.playTrack),true);});
-    page.querySelector('#music-prev').onclick=()=>void playMusicAt(musicMode==='shuffle'?randomMusicIndex():musicIndex-1,true);
-    page.querySelector('#music-next').onclick=()=>void playMusicAt(musicMode==='shuffle'?randomMusicIndex():musicIndex+1,true);
-    page.querySelector('#music-play').onclick=async()=>{if(!wardrobeAudio.src&&musicTracks[musicIndex])wardrobeAudio.src=musicTracks[musicIndex].url;if(!wardrobeAudio.src){showToast('请先添加或选择一首歌曲。','err');return;}if(wardrobeAudio.paused){try{await wardrobeAudio.play();}catch(err){showMusicPlaybackError(err,wardrobeAudio.currentSrc||wardrobeAudio.src);}}else wardrobeAudio.pause();updateMusicProgress();};
+    page.querySelector('#music-prev').onclick=()=>void playMusicAt(musicMode==='shuffle'?randomMusicIndex():stepMusicIndex(-1),true);
+    page.querySelector('#music-next').onclick=()=>void playMusicAt(musicMode==='shuffle'?randomMusicIndex():stepMusicIndex(1),true);
+    { const sc=page.querySelector('#music-scope'); if(sc) sc.onchange=()=>{musicPlayScope=sc.value;resetMusicShuffleBag();saveMusicState();const n=musicTracks.filter(t=>trackInMusicScope(t)).length;showToast(sc.value==='全部'?'播放范围：全部歌曲':n?`播放范围：${sc.value==='♥'?'♥ 喜欢':sc.value}（${n} 首）`:'这个范围里还没有歌，暂时按全部播放',n||sc.value==='全部'?'ok':'err');if(n&&!trackInMusicScope(musicTracks[musicIndex])&&!wardrobeAudio?.paused)void playMusicAt(stepMusicIndex(1),true);}; }
+    page.querySelector('#music-play').onclick=async()=>{if(!wardrobeAudio.src&&musicTracks[musicIndex])wardrobeAudio.src=getPlayableMusicUrl(musicTracks[musicIndex].url);if(!wardrobeAudio.src){showToast('请先添加或选择一首歌曲。','err');return;}if(wardrobeAudio.paused){try{await wardrobeAudio.play();}catch(err){showMusicPlaybackError(err,wardrobeAudio.currentSrc||wardrobeAudio.src);}}else wardrobeAudio.pause();updateMusicProgress();};
     page.querySelector('#music-mode').onclick=(e)=>{e.preventDefault();e.stopPropagation();musicMode=musicMode==='sequence'?'shuffle':musicMode==='shuffle'?'single':'sequence';if(musicMode==='shuffle')resetMusicShuffleBag();else musicShuffleBag=[];syncMusicNativeLoop();saveMusicState();const labels={sequence:'⇢ 顺序播放',single:'① 单曲循环',shuffle:'🔀 随机播放'};const btn=page.querySelector('#music-mode');if(btn)btn.textContent=labels[musicMode];};
+    { const fi=page.querySelector('#music-file-input'); page.querySelector('#music-file-import').onclick=()=>fi.click(); fi.onchange=async()=>{const files=[...(fi.files||[])];fi.value='';if(files&&files.length){showToast('正在导入…','ok');await importLocalMusicFiles(files);}}; }
     page.querySelector('#music-url-import').onclick=()=>{
       const input=page.querySelector('#music-url-input');
       const raw=(input?.value||'').trim();
@@ -3729,7 +4647,7 @@
   function persistMusicCategories(){const raw=JSON.stringify(musicCategories);try{W.localStorage.setItem(MUSIC_CATEGORIES_KEY,raw);}catch(_){}void mirrorToScriptStorage(MUSIC_CATEGORIES_KEY,raw);}
   function openMusicCategoryManager(){
     const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
-    overlay.innerHTML=`<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center"><strong>音乐分类管理</strong><button data-close type="button">×</button></div><div style="display:flex;gap:6px;margin:12px 0"><input id="music-cat-name" placeholder="新建分类名称" maxlength="30" style="flex:1"><button data-create type="button">新建</button></div><div id="music-cat-list" style="display:grid;gap:6px">${musicCategories.map((c,i)=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:7px;border:1px solid var(--border);border-radius:8px"><span>${escapeHtml(c)}</span><button type="button" data-del-cat="${i}">删除</button></div>`).join('')||'<small>还没有自定义分类</small>'}</div></section>`;
+    overlay.innerHTML=`<section class="wardrobe-detail"><div class="mc-dhead"><span></span><b class="mc-dt">音乐分类管理</b><button data-close type="button">×</button></div><div style="display:flex;gap:6px;margin:12px 0"><input id="music-cat-name" placeholder="新建分类名称" maxlength="30" style="flex:1"><button data-create type="button">新建</button></div><div id="music-cat-list" style="display:grid;gap:6px">${musicCategories.map((c,i)=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:7px;border:1px solid var(--border);border-radius:8px"><span>${escapeHtml(c)}</span><button type="button" data-del-cat="${i}">删除</button></div>`).join('')||'<small>还没有自定义分类</small>'}</div></section>`;
     panel.appendChild(overlay);const close=()=>overlay.remove();overlay.querySelector('[data-close]').onclick=close;overlay.addEventListener('click',e=>{if(e.target===overlay)close();});
     overlay.querySelector('[data-create]').onclick=()=>{const v=overlay.querySelector('#music-cat-name').value.trim();if(!v)return;if(musicCategories.includes(v)){showToast('分类已存在。','err');return;}musicCategories.push(v);persistMusicCategories();close();renderMusicPage();};
     overlay.querySelectorAll('[data-del-cat]').forEach(b=>b.onclick=()=>{const c=musicCategories[Number(b.dataset.delCat)];if(!confirm(`删除分类「${c}」？歌曲不会被删除，只会解除该分类。`))return;musicCategories.splice(Number(b.dataset.delCat),1);musicTracks.forEach(t=>t.categories=(t.categories||[]).filter(x=>x!==c));persistMusicCategories();saveCustomTracks();close();renderMusicPage();});
@@ -3737,10 +4655,10 @@
   function assignSelectedMusicCategory(){
     if(!musicMultiSelect){showToast('请先开启多选。','err');return;}
     const tracks=musicTracks.filter(t=>musicSelectedIds.has(String(t.id)));if(!tracks.length){showToast('请先勾选要分类的歌曲。','err');return;}
-    const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';overlay.innerHTML=`<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center"><strong>加入音乐分类（${tracks.length} 首）</strong><button data-close type="button">×</button></div><div style="display:grid;gap:7px;margin:12px 0">${musicCategories.map((c,i)=>`<label><input type="checkbox" value="${escapeHtml(c)}" checked> ${escapeHtml(c)}</label>`).join('')||'<small>请先创建分类。</small>'}</div><div style="display:flex;gap:6px"><input id="music-new-cat" placeholder="也可新建分类" maxlength="30" style="flex:1"><button data-save type="button">确认</button></div></section>`;
+    const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';overlay.innerHTML=`<section class="wardrobe-detail"><div class="mc-dhead"><span></span><b class="mc-dt">加入音乐分类（${tracks.length} 首）</b><button data-close type="button">×</button></div><div style="display:grid;gap:7px;margin:12px 0">${musicCategories.map((c,i)=>`<label><input type="checkbox" value="${escapeHtml(c)}" checked> ${escapeHtml(c)}</label>`).join('')||'<small>请先创建分类。</small>'}</div><div style="display:flex;gap:6px"><input id="music-new-cat" placeholder="也可新建分类" maxlength="30" style="flex:1"><button data-save type="button">确认</button></div></section>`;
     panel.appendChild(overlay);const close=()=>overlay.remove();overlay.querySelector('[data-close]').onclick=close;overlay.addEventListener('click',e=>{if(e.target===overlay)close();});overlay.querySelector('[data-save]').onclick=()=>{const chosen=[...overlay.querySelectorAll('input[type=checkbox]:checked')].map(x=>x.value);const fresh=overlay.querySelector('#music-new-cat').value.trim();if(fresh&&!musicCategories.includes(fresh))musicCategories.push(fresh);if(fresh)chosen.push(fresh);if(!chosen.length){showToast('请选择或新建至少一个分类。','err');return;}tracks.forEach(t=>t.categories=[...new Set([...(t.categories||[]),...chosen])]);persistMusicCategories();saveCustomTracks();musicSelectedIds.clear();close();renderMusicPage();showToast(`已将 ${tracks.length} 首歌曲加入分类。`,'ok');};
   }
-  function openMusicTrackEditor(index){const t=musicTracks[index];if(!t||t.preset)return;const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';overlay.innerHTML=`<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center"><strong>编辑歌曲</strong><button data-close type="button">×</button></div><label>歌曲名称<input id="edit-music-title" value="${escapeHtml(t.title||'')}" maxlength="100"></label><label>音乐 URL<input id="edit-music-url" value="${escapeHtml(t.url||'')}" type="url"></label><label>封面 URL（可选）<input id="edit-music-cover" value="${escapeHtml(String(t.cover||'').startsWith('data:image/')?'':(t.cover||''))}" type="url" placeholder="图片链接"></label><label>或导入本地封面图片<input id="edit-music-cover-file" type="file" accept="image/*"></label><button type="button" data-clear-cover style="display:block;width:100%;box-sizing:border-box;margin:2px 0 10px">清除这首歌的专属封面</button><label style="display:block;width:100%">歌词（支持普通文本或 LRC 时间轴）<textarea id="edit-music-lyrics" rows="9" placeholder="粘贴歌词；LRC 格式可按时间同步滚动">${escapeHtml(t.lyrics||'')}</textarea></label><div class="detail-actions"><button data-save type="button">保存</button><button data-cancel type="button">取消</button></div></section>`;panel.appendChild(overlay);const close=()=>overlay.remove();overlay.querySelector('[data-close]').onclick=close;overlay.querySelector('[data-cancel]').onclick=close;overlay.addEventListener('click',e=>{if(e.target===overlay)close();});overlay.querySelector('[data-clear-cover]').onclick=()=>{t.cover='';overlay.querySelector('#edit-music-cover').value='';const f=overlay.querySelector('#edit-music-cover-file');if(f)f.value='';};overlay.querySelector('[data-save]').onclick=async()=>{const url=overlay.querySelector('#edit-music-url').value.trim();try{const u=new URL(url,location.href);if(!/^https?:$/.test(u.protocol))throw 0;t.title=overlay.querySelector('#edit-music-title').value.trim()||'未命名歌曲';t.url=u.href;let coverUrl=overlay.querySelector('#edit-music-cover').value.trim();const file=overlay.querySelector('#edit-music-cover-file')?.files?.[0];if(file){if(!String(file.type||'').startsWith('image/'))throw new Error('请选择图片文件');if(file.size>25*1024*1024)throw new Error('图片超过25MB');coverUrl=await compressMusicCoverFile(file);}t.cover=coverUrl;t.lyrics=overlay.querySelector('#edit-music-lyrics').value.trim();saveCustomTracks();if(musicIndex===index&&wardrobeAudio.src!==t.url){wardrobeAudio.src=t.url;wardrobeAudio.load();}close();renderMusicPage();showToast('歌曲信息、歌词与专属封面已保存。','ok');}catch(err){showToast(err?.message==='音乐 URL 格式不正确。'?err.message:(err?.message||'音乐 URL 格式不正确。'),'err');}};}
+  function openMusicTrackEditor(index){const t=musicTracks[index];if(!t||t.preset)return;const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';overlay.innerHTML=`<section class="wardrobe-detail"><div class="mc-dhead"><span></span><b class="mc-dt">编辑歌曲</b><button data-close type="button">×</button></div><label>歌曲名称<input id="edit-music-title" value="${escapeHtml(t.title||'')}" maxlength="100"></label><label>音乐 URL<input id="edit-music-url" value="${escapeHtml(t.url||'')}" type="url"></label><label>封面 URL（可选）<input id="edit-music-cover" value="${escapeHtml(String(t.cover||'').startsWith('data:image/')?'':(t.cover||''))}" type="url" placeholder="图片链接"></label><label>或导入本地封面图片<input id="edit-music-cover-file" type="file" accept="image/*"></label><button type="button" data-clear-cover style="display:block;width:100%;box-sizing:border-box;margin:2px 0 10px">清除这首歌的专属封面</button><label style="display:block;width:100%">歌词（支持普通文本或 LRC 时间轴）<textarea id="edit-music-lyrics" rows="9" placeholder="粘贴歌词；LRC 格式可按时间同步滚动">${escapeHtml(t.lyrics||'')}</textarea></label><div class="detail-actions"><button data-save type="button">保存</button><button data-cancel type="button">取消</button></div></section>`;panel.appendChild(overlay);const close=()=>overlay.remove();overlay.querySelector('[data-close]').onclick=close;overlay.querySelector('[data-cancel]').onclick=close;overlay.addEventListener('click',e=>{if(e.target===overlay)close();});overlay.querySelector('[data-clear-cover]').onclick=()=>{t.cover='';overlay.querySelector('#edit-music-cover').value='';const f=overlay.querySelector('#edit-music-cover-file');if(f)f.value='';};overlay.querySelector('[data-save]').onclick=async()=>{const url=overlay.querySelector('#edit-music-url').value.trim();try{const u=new URL(url,location.href);if(!/^https?:$/.test(u.protocol))throw 0;t.title=overlay.querySelector('#edit-music-title').value.trim()||'未命名歌曲';t.url=u.href;let coverUrl=overlay.querySelector('#edit-music-cover').value.trim();const file=overlay.querySelector('#edit-music-cover-file')?.files?.[0];if(file){if(!String(file.type||'').startsWith('image/'))throw new Error('请选择图片文件');if(file.size>25*1024*1024)throw new Error('图片超过25MB');coverUrl=await compressMusicCoverFile(file);}t.cover=coverUrl;t.lyrics=overlay.querySelector('#edit-music-lyrics').value.trim();saveCustomTracks();if(musicIndex===index&&wardrobeAudio.src!==t.url){wardrobeAudio.src=t.url;wardrobeAudio.load();}close();renderMusicPage();showToast('歌曲信息、歌词与专属封面已保存。','ok');}catch(err){showToast(err?.message==='音乐 URL 格式不正确。'?err.message:(err?.message||'音乐 URL 格式不正确。'),'err');}};}
   function parseMusicLyrics(text){
     const raw=String(text||'').replace(/\r/g,'');
     const out=[];
@@ -3797,7 +4715,28 @@
   function formatMusicClock(seconds){const n=Math.max(0,Number(seconds)||0);return `${Math.floor(n/60).toString().padStart(2,'0')}:${Math.floor(n%60).toString().padStart(2,'0')}`;}
   function hideMusicLyrics(animate=true){if(musicLyricsTimer)clearInterval(musicLyricsTimer);musicLyricsTimer=0;const pages=panel.querySelector('#music-visual-pages'),vinyl=panel.querySelector('#music-vinyl'),stage=panel.querySelector('#music-lyrics-stage');if(pages){pages.classList.remove('is-lyrics');const flipper=panel.querySelector('#music-page-flipper');if(flipper){flipper.style.transition=animate?'transform .38s cubic-bezier(.2,.7,.2,1)':'none';flipper.style.transform='translate3d(0,0,0)';}}if(stage)stage.setAttribute('aria-hidden','true');if(vinyl)vinyl.setAttribute('aria-hidden','false');musicLyricsTrackId='';}
 
-  function getPlayableMusicUrl(rawUrl){/* 保留用户提供的原始音频直链及签名参数；QQ 音乐 vkey 可能与协议/重定向绑定，禁止擅自把 http 改成 https。 */return String(rawUrl||'').trim();}
+  function getPlayableMusicUrl(rawUrl){/* 保留用户提供的原始音频直链及签名参数；QQ 音乐 vkey 可能与协议/重定向绑定，禁止擅自把 http 改成 https。 */const u=String(rawUrl||'').trim();if(u.startsWith(LOCAL_MUSIC_PREFIX))return localMusicUrls.get(u.slice(LOCAL_MUSIC_PREFIX.length))||'';return u;}
+  // 4.4.0：从手机导入的本地音频文件。文件存在浏览器的本地数据库里，播放时用本地地址；不占网络、不怕链接过期。
+  const LOCAL_MUSIC_PREFIX='mufylocal:',LOCAL_MUSIC_KEY='mufycard_music_file_v1';const localMusicUrls=new Map();
+  async function preloadLocalMusic(){const ids=musicTracks.filter(t=>String(t.url||'').startsWith(LOCAL_MUSIC_PREFIX)).map(t=>t.url.slice(LOCAL_MUSIC_PREFIX.length)).filter(id=>!localMusicUrls.has(id));for(const id of ids){try{const rec=await readListRecord(`${LOCAL_MUSIC_KEY}:${id}`);const it=rec?.items;if(it?.data){const blob=it.data instanceof Blob?it.data:new Blob([it.data],{type:it.type||'audio/mpeg'});localMusicUrls.set(id,URL.createObjectURL(blob));}}catch(e){console.warn('[MufyCard] 本地音乐读取失败',id,e);}}}
+  async function importLocalMusicFiles(files){
+    const list=[...(files||[])].filter(f=>/^audio\//i.test(f.type||'')||/\.(mp3|m4a|aac|wav|flac|ogg|opus|amr)$/i.test(f.name||''));
+    if(!list.length){showToast('请选择音频文件（mp3/m4a/wav/flac 等）。','err');return 0;}
+    let ok=0;
+    for(const f of list){
+      if(f.size>60*1024*1024){showToast(`「${f.name}」太大（超过 60MB），已跳过。`,'err');continue;}
+      try{
+        const id='m'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+        const buf=await f.arrayBuffer();
+        await writeBinaryRecord(`${LOCAL_MUSIC_KEY}:${id}`,{name:f.name,type:f.type||'audio/mpeg',size:f.size,data:buf,savedAt:Date.now()});
+        localMusicUrls.set(id,URL.createObjectURL(new Blob([buf],{type:f.type||'audio/mpeg'})));
+        musicTracks.push({id:'custom-'+id,title:String(f.name||'本地音乐').replace(/\.[^.]+$/,'').trim()||'本地音乐',url:LOCAL_MUSIC_PREFIX+id,cover:'',lyrics:'',categories:[],favorite:false,preset:false,local:true});
+        ok++;
+      }catch(e){console.warn('[MufyCard] 本地音乐保存失败',e);showToast(`「${f.name}」保存失败：${String(e?.message||e).slice(0,40)}`,'err');}
+    }
+    if(ok){saveCustomTracks();renderMusicPage();showToast(`已导入 ${ok} 首本地音乐。`,'ok');}
+    return ok;
+  }
   let lastMusicErrorKey='',lastMusicErrorAt=0;
   let musicGmBusy=false,musicGmBlobUrl='';
   function setMusicStatus(text){const status=panel?.querySelector('#music-status');if(status){status.style.display='block';status.textContent=text;}}
@@ -3947,8 +4886,12 @@
       if(audio.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA)onReady();
     });
   }
+  // 4.3.8：播放范围——只在一个分类（或 ♥ 喜欢）里顺序/随机/上一首/下一首。范围里没有歌时退回全部。
+  function trackInMusicScope(t,scope=musicPlayScope){if(!t)return false;if(scope==='全部')return true;if(scope==='♥')return Boolean(t.favorite);return Array.isArray(t.categories)&&t.categories.includes(scope);}
+  function musicScopeIndices(){const list=musicTracks.map((t,i)=>trackInMusicScope(t)?i:-1).filter(i=>i>=0);return list.length?list:musicTracks.map((_,i)=>i);}
+  function stepMusicIndex(dir){const list=musicScopeIndices();if(!list.length)return 0;const pos=list.indexOf(musicIndex);if(pos<0)return dir<0?list[list.length-1]:list[0];return list[(pos+dir+list.length)%list.length];}
   function resetMusicShuffleBag(){
-    musicShuffleBag=musicTracks.map((_,i)=>i).filter(i=>i!==musicIndex);
+    musicShuffleBag=musicScopeIndices().filter(i=>i!==musicIndex);
     for(let i=musicShuffleBag.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[musicShuffleBag[i],musicShuffleBag[j]]=[musicShuffleBag[j],musicShuffleBag[i]];}
     // 每轮洗牌都包含全部歌曲；当前歌曲作为本轮起点，不会立刻重复。
   }
@@ -3956,15 +4899,16 @@
     if(musicTracks.length<=1)return 0;
     if(!Array.isArray(musicShuffleBag)||musicShuffleBag.length===0)resetMusicShuffleBag();
     // 歌曲列表发生增删时，丢弃越界项并确保新加入的歌曲也能进入下一轮。
-    musicShuffleBag=musicShuffleBag.filter(i=>i>=0&&i<musicTracks.length&&i!==musicIndex);
+    { const inScope=new Set(musicScopeIndices()); musicShuffleBag=musicShuffleBag.filter(i=>i>=0&&i<musicTracks.length&&i!==musicIndex&&inScope.has(i)); }
+    if(musicScopeIndices().length<=1)return musicScopeIndices()[0]??0;
     if(!musicShuffleBag.length){resetMusicShuffleBag();}
-    return musicShuffleBag.length?musicShuffleBag.shift():((musicIndex+1)%musicTracks.length);
+    return musicShuffleBag.length?musicShuffleBag.shift():stepMusicIndex(1);
   }
   async function advanceMusicAfterEnded(){
     if(!wardrobeAudio||!musicTracks.length||musicAdvancing)return;
     musicAdvancing=true;
     try{
-      const nextIndex=musicMode==='shuffle'?randomMusicIndex():(musicIndex+1)%musicTracks.length;
+      const nextIndex=musicMode==='shuffle'?randomMusicIndex():stepMusicIndex(1);
       musicIndex=nextIndex;
       const nextTrack=musicTracks[musicIndex];
       if(!nextTrack?.url)return;
@@ -4009,7 +4953,7 @@
   function showWardrobeDetail(id) {
     const page=panel.querySelector('#wardrobe-page'), group=wardrobeData[wardrobeType], item=group.items.find(i=>i.id===id);if(!item)return;
     const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
-    overlay.innerHTML=`<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>穿搭详情</strong><button type="button" data-close>×</button></div>${item.image?`<img src="${item.image}" alt="穿搭参考图">`:''}<div class="detail-desc">${escapeHtml(item.description)}</div><div style="font-size:11px;color:var(--dim)">分类：${escapeHtml((item.categories|| (item.category?[item.category]:[])).join('、')||'未选择')}</div><div class="detail-actions"><button type="button" data-copy>复制完整描述</button><button type="button" data-edit>编辑</button><button type="button" data-delete>删除</button></div></section>`;
+    overlay.innerHTML=`<section class="wardrobe-detail"><div class="mc-dhead"><span></span><b class="mc-dt">穿搭详情</b><button type="button" data-close>×</button></div>${item.image?`<img src="${item.image}" alt="穿搭参考图">`:''}<div class="detail-desc">${escapeHtml(item.description)}</div><div style="font-size:11px;color:var(--dim)">分类：${escapeHtml((item.categories|| (item.category?[item.category]:[])).join('、')||'未选择')}</div><div class="detail-actions"><button type="button" data-copy>复制完整描述</button><button type="button" data-edit>编辑</button><button type="button" data-delete>删除</button></div></section>`;
     page.appendChild(overlay);overlay.querySelector('[data-close]').onclick=()=>overlay.remove();overlay.addEventListener('click',e=>{if(e.target===overlay)overlay.remove();});
     overlay.querySelector('[data-copy]').onclick=async()=>{try{await W.navigator.clipboard.writeText(item.description);}catch(_){const ta=document.createElement('textarea');ta.value=item.description;overlay.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();}showToast('已复制完整穿搭描述。','ok');};
     overlay.querySelector('[data-edit]').onclick=()=>{overlay.remove();editWardrobeItem(item);};
@@ -4019,7 +4963,7 @@
     const group=wardrobeData[wardrobeType], page=panel.querySelector('#wardrobe-page');
     const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
     const cats=group.categories;
-    overlay.innerHTML=`<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center"><strong>${existing?'编辑预设':'新增预设'}</strong><button type="button" data-close>×</button></div><label>分类（可多选；不选则只显示在「全部」）<div id="w-cats" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0">${cats.map(c=>`<label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" value="${escapeHtml(c)}" style="width:auto;margin:0">${escapeHtml(c)}</label>`).join('')}</div><button type="button" id="w-add-category">＋ 新建分类</button></label><label>完整穿搭描述<textarea id="w-desc" placeholder="输入完整服装描述……"></textarea></label><label>参考图片（可选）<input id="w-image" type="file" accept="image/*"></label><div id="w-image-note" style="font-size:11px;color:var(--dim)">图片会压缩后保存在本地；建议使用较小图片。</div><div class="detail-actions"><button type="button" data-save>保存</button><button type="button" data-cancel>取消</button></div></section>`;
+    overlay.innerHTML=`<section class="wardrobe-detail"><div class="mc-dhead"><span></span><b class="mc-dt">${existing?'编辑预设':'新增预设'}</b><button type="button" data-close>×</button></div><label>分类（可多选；不选则只显示在「全部」）<div id="w-cats" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0">${cats.map(c=>`<label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" value="${escapeHtml(c)}" style="width:auto;margin:0">${escapeHtml(c)}</label>`).join('')}</div><button type="button" id="w-add-category">＋ 新建分类</button></label><label>完整穿搭描述<textarea id="w-desc" placeholder="输入完整服装描述……"></textarea></label><label>参考图片（可选）<input id="w-image" type="file" accept="image/*"></label><div id="w-image-note" style="font-size:11px;color:var(--dim)">图片会压缩后保存在本地；建议使用较小图片。</div><div class="detail-actions"><button type="button" data-save>保存</button><button type="button" data-cancel>取消</button></div></section>`;
     page.appendChild(overlay);const q=s=>overlay.querySelector(s);if(existing){q('#w-desc').value=existing.description;const selected=existing.categories|| (existing.category?[existing.category]:[]);q('#w-cats').querySelectorAll('input[type=checkbox]').forEach(cb=>cb.checked=selected.includes(cb.value));}
     q('[data-close]').onclick=q('[data-cancel]').onclick=()=>overlay.remove();
     q('#w-add-category').onclick=()=>{const n=prompt('请输入新分类名称');if(!n||!n.trim())return;const name=n.trim();if(group.categories.includes(name)){showToast('该分类已存在。','err');return;}group.categories.push(name);const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:6px;margin:0';const cb=document.createElement('input');cb.type='checkbox';cb.value=name;cb.checked=true;cb.style.cssText='width:auto;margin:0';label.append(cb,document.createTextNode(name));q('#w-cats').appendChild(label);void saveWardrobe();};
@@ -4282,7 +5226,7 @@
   function showBackupChoices(){
     const old=panel.querySelector('#backup-chooser');if(old)old.remove();
     const overlay=document.createElement('div');overlay.id='backup-chooser';overlay.className='wardrobe-detail-backdrop';
-    overlay.innerHTML='<section class="wardrobe-detail" style="max-width:360px"><div style="display:flex;justify-content:space-between;align-items:center"><strong>数据备份</strong><button type="button" data-close>×</button></div><div class="detail-actions" style="display:grid;grid-template-columns:1fr 1fr;margin-top:16px"><button type="button" data-export>导出</button><button type="button" data-import>导入</button></div><p style="font-size:11px;color:var(--dim);line-height:1.5;margin:12px 0 0">导出 MufyCard 本地数据；导入会恢复备份中的数据，并覆盖当前同名 MufyCard 数据。建议先导出当前数据留档。</p></section>';
+    overlay.innerHTML='<section class="wardrobe-detail" style="max-width:360px"><div class="mc-dhead"><span></span><b class="mc-dt">数据备份</b><button type="button" data-close>×</button></div><div class="detail-actions" style="display:grid;grid-template-columns:1fr 1fr;margin-top:16px"><button type="button" data-export>导出</button><button type="button" data-import>导入</button></div><p style="font-size:11px;color:var(--dim);line-height:1.5;margin:12px 0 0">导出 MufyCard 本地数据；导入会恢复备份中的数据，并覆盖当前同名 MufyCard 数据。建议先导出当前数据留档。</p></section>';
     panel.appendChild(overlay);overlay.querySelector('[data-close]').onclick=()=>overlay.remove();overlay.addEventListener('click',e=>{if(e.target===overlay)overlay.remove();});
     overlay.querySelector('[data-export]').onclick=async()=>{try{showToast('正在整理本地数据…','ok');const data=await makeFullBackup();backupDownload(`MufyCard_Backup_${new Date().toISOString().slice(0,10)}.json`,data);showToast('完整备份已导出。','ok');}catch(e){console.error(e);showToast('备份失败：'+e.message,'err');}};
     attachDirectFilePicker(overlay.querySelector('[data-import]'),async file=>{try{showToast(`已选择「${file.name||'文件'}」，正在读取…`,'ok');const obj=JSON.parse(new TextDecoder('utf-8').decode(await readFileBufferRobust(file)).replace(/^\uFEFF/,''));
@@ -4390,6 +5334,10 @@
   const TREND_CACHE_KEY = 'mufycard_trending_page1_cache_v1';
   let trendCache = null;
   let trendRescanning = false;
+  const TREND_COUNT_KEY = 'mufycard_trend_count_v1';
+  const TREND_COUNT_OPTIONS = [16, 32, 48, 64, 96, 160];
+  void persistentReadAsync(TREND_COUNT_KEY).then(v => { try { if (v && !W.localStorage.getItem(TREND_COUNT_KEY)) W.localStorage.setItem(TREND_COUNT_KEY, String(v)); } catch (_) {} }).catch(() => {});
+  function trendScanCount() { let n = 16; try { n = Number(W.localStorage.getItem(TREND_COUNT_KEY)) || 16; } catch (_) {} return TREND_COUNT_OPTIONS.includes(n) ? n : 16; }
   const trendSelectedIds = new Set();
   try { const saved = JSON.parse(W.localStorage.getItem(TREND_CACHE_KEY) || 'null'); if (saved && Array.isArray(saved.items)) trendCache = saved; } catch (_) {}
   function renderTrendInline() {
@@ -4397,14 +5345,15 @@
     listContainer.innerHTML = ''; listContainer.classList.remove('archive-list');
     // 4.2.7：趋势榜单独重新扫描（只读趋势榜，不会重扫角色卡）。
     const bar=document.createElement('div'); bar.style.cssText='display:flex;align-items:center;gap:8px;padding:7px 9px;border-bottom:1px solid var(--border)';
-    bar.innerHTML=`<button type="button" data-trend-rescan style="flex:0 0 auto;border:1px solid #6558a5;border-radius:7px;background:#3b326c;color:#fff;padding:6px 10px;font-size:12px">${trendRescanning?'正在扫描…':'↻ 重新扫描趋势榜'}</button><span style="flex:1;min-width:0;color:var(--dim);font-size:11px;overflow-wrap:anywhere">${items.length?`第一页 · ${items.length} 个角色 · 更新于 ${escapeHtml(new Date(trendCache.savedAt).toLocaleString())}`:'还没有趋势榜数据'}</span>`;
+    bar.innerHTML=`<select data-trend-count aria-label="扫描前多少个" style="flex:0 0 auto;font-size:16px;height:32px;padding:0 6px;border:1px solid #6558a5;border-radius:7px;background:#22222c;color:#fff">${TREND_COUNT_OPTIONS.map(n=>`<option value="${n}" ${n===trendScanCount()?'selected':''}>前 ${n}</option>`).join('')}</select><button type="button" data-trend-rescan style="flex:0 0 auto;border:1px solid #6558a5;border-radius:7px;background:#3b326c;color:#fff;padding:6px 10px;font-size:12px">${trendRescanning?'正在扫描…':'↻ 重新扫描趋势榜'}</button><span style="flex:1;min-width:0;color:var(--dim);font-size:11px;overflow-wrap:anywhere">${items.length?`前 ${items.length} 个角色 · 更新于 ${escapeHtml(new Date(trendCache.savedAt).toLocaleString())}`:'还没有趋势榜数据'}</span>`;
     const rescanBtn=bar.querySelector('[data-trend-rescan]'); rescanBtn.disabled=trendRescanning;
+    const countSel=bar.querySelector('[data-trend-count]'); countSel.disabled=trendRescanning; countSel.onchange=()=>{ try{ W.localStorage.setItem(TREND_COUNT_KEY,countSel.value); }catch(_){} void persistentWrite(TREND_COUNT_KEY,countSel.value); };
     rescanBtn.onclick=async()=>{ if(trendRescanning)return; trendRescanning=true; rescanBtn.disabled=true; rescanBtn.textContent='正在扫描…';
       const before=trendCache?.savedAt; try{ await scanTrendFirstPage(true); }finally{ trendRescanning=false; }
       if(trendCache?.savedAt && trendCache.savedAt!==before) showToast(`趋势榜已更新：${trendCache.items.length} 个角色。`,'ok'); else showToast('趋势榜扫描失败，请稍后再试。','err');
       if(activeRoleFilter==='trending') renderTrendInline(); };
     listContainer.appendChild(bar);
-    if (!items.length) { const empty=document.createElement('div'); empty.style.cssText='text-align:center;color:#aaa6bb;padding:24px 10px;font-size:12px'; empty.textContent='点上面的「重新扫描趋势榜」读取趋势榜第一页（16 个角色）。'; listContainer.appendChild(empty); return; }
+    if (!items.length) { const empty=document.createElement('div'); empty.style.cssText='text-align:center;color:#aaa6bb;padding:24px 10px;font-size:12px'; empty.textContent='选好扫描前多少个，再点「重新扫描趋势榜」。'; listContainer.appendChild(empty); return; }
     items.forEach((item,index)=>{ const holder=document.createElement('div'); holder.innerHTML=renderTrendCard(item,index); listContainer.appendChild(holder.firstElementChild); });
     bindTrendCardActions(listContainer);
     updateSelectVisibleButtonLabel(); updateRoleBulkButtonState();
@@ -4520,12 +5469,20 @@
     const list = page?.querySelector('#trend-list');
     if (!background && (!button || !status || !list)) return;
     if (button && !background) { button.disabled = true; button.textContent = '正在扫描…'; }
-    if (status && !background) status.textContent = '正在请求趋势榜第一页（16 条）…';
+    if (status && !background) status.textContent = `正在读取趋势榜前 ${trendScanCount()} 个…`;
     try {
-      const result = await apiRequest('/api/characters/query', 'POST', {
-        pageNum: 1, pageSize: 16, sortBy: 'trending', genderText: '全性别', tags: [], search: '', showNsfw: false
-      });
-      const rows = Array.isArray(result?.data) ? result.data : [];
+      // 4.4.0：可以选扫描趋势榜前多少个；每页 16 个，按需翻页，翻页之间稍等一下避免限流。
+      const want = trendScanCount();
+      let result = null; const rows = []; const seenIds = new Set();
+      for (let pageNum = 1; rows.length < want && pageNum <= Math.ceil(want / 16) + 1; pageNum++) {
+        if (pageNum > 1) { await new Promise(r => setTimeout(r, 500)); if (status && !background) status.textContent = `正在读取趋势榜第 ${pageNum} 页…（已拿到 ${rows.length} 个）`; }
+        result = await apiRequest('/api/characters/query', 'POST', {
+          pageNum, pageSize: 16, sortBy: 'trending', genderText: '全性别', tags: [], search: '', showNsfw: false
+        });
+        const pageRows = Array.isArray(result?.data) ? result.data : [];
+        for (const item of pageRows) { const cid = String(item?.characterId || ''); if (cid && seenIds.has(cid)) continue; if (cid) seenIds.add(cid); rows.push(item); if (rows.length >= want) break; }
+        if (!pageRows.length || !result?.hasNext) break;
+      }
       if (!rows.length) throw new Error('接口请求成功，但没有返回角色列表。');
       trendCache = {
         page: Number(result.page || 1), pageSize: Number(result.pageSize || 16), total: Number(result.total || rows.length), hasNext: Boolean(result.hasNext), savedAt: new Date().toISOString(),
@@ -4534,8 +5491,8 @@
       W.localStorage.setItem(TREND_CACHE_KEY, JSON.stringify(trendCache));
       updateReport();
       if (activeRoleFilter === 'trending') renderTrendInline();
-      if (status && !background) status.textContent = `扫描完成：获取 ${rows.length} / ${trendCache.total} 条。只读取第一页。`;
-      if (!background) showToast(`趋势榜第一页扫描完成，共获取 ${rows.length} 个角色。`, 'ok');
+      if (status && !background) status.textContent = `扫描完成：获取前 ${rows.length} 个（共 ${trendCache.total} 个）。`;
+      if (!background) showToast(`趋势榜扫描完成，共获取 ${rows.length} 个角色。`, 'ok');
       else console.info(`[MufyCard] 随角色卡扫描同步读取趋势榜第一页：${rows.length} 条`);
     } catch (error) {
       console.error('[MufyCard] 趋势榜第一页扫描失败：', error);
@@ -4829,15 +5786,24 @@
       const pool = query ? archiveVisibleRoles().filter(r => r.lastSessionId || roleHasChatHistory(r)) : list;
       targets = mode === 'update' ? pool.filter(r => !Array.isArray(archiveCache.get(String(r.id)))) : pool;
       if (!targets.length) { status.textContent = mode === 'update' ? `没有新增的卡（共 ${list.length} 张聊过的卡）。` : '没有聊过的卡。'; return; }
-      for (const role of targets) {
-        if (roundsJob.cancel) break;
-        roundsJob.current = String(role.id);
-        status.textContent = `正在扫描存档 ${done + 1}/${targets.length}：${role.name || ''}`;
-        try { if (mode === 'full') archiveCache.delete(String(role.id)); const rows = await ensureArchivesLoaded(role); const sr = scannedRoles.find(x => String(x.id) === String(role.id)); if (sr) { sr.archiveCount = rows.length; if (rows.length) sr.hasChatHistory = true; } }
-        catch (e) { failed++; }
-        done++;
-        if (done % 10 === 0) renderArchivePage();
-      }
+      // 4.3.8：同时读 3 张卡的存档（以前一张一张读），遇到「请求太频繁」会自动等一会儿再试。
+      const queue = targets.slice(); let lastRender = 0;
+      const worker = async () => {
+        while (queue.length && !roundsJob.cancel) {
+          const role = queue.shift(); roundsJob.current = String(role.id);
+          let ok = false;
+          for (let attempt = 0; attempt < 3 && !ok && !roundsJob.cancel; attempt++) {
+            try { if (mode === 'full') archiveCache.delete(String(role.id)); const rows = await ensureArchivesLoaded(role); const sr = scannedRoles.find(x => String(x.id) === String(role.id)); if (sr) { sr.archiveCount = rows.length; if (rows.length) sr.hasChatHistory = true; } ok = true; }
+            catch (e) { const kind = classifyDetailError(String(e?.message || e)); if (kind !== 'ratelimit' && !/超时/.test(String(e?.message || ''))) break; status.textContent = `网站提示请求太频繁，等 ${3 * (attempt + 1)} 秒再继续…`; await sleep(3000 * (attempt + 1)); }
+          }
+          if (!ok) failed++;
+          done++;
+          status.textContent = `正在扫描存档 ${done}/${targets.length}${failed ? `（失败 ${failed}）` : ''}：${role.name || ''}`;
+          if (Date.now() - lastRender > 3000) { lastRender = Date.now(); renderArchivePage(); }
+          await sleep(120);
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
     } catch (e) {
       status.textContent = `扫描存档失败：${e?.message || e}`; return;
     } finally {
@@ -4872,6 +5838,184 @@
     rows.sort((a, b) => String(a.time).localeCompare(String(b.time)));
     dialogMemory.set(sessionId, rows);
     return rows;
+  }
+  // ================= 4.4.0：🎴 今天聊谁（随机抽卡） =================
+  function openCardDrawDialog() {
+    const old = panel.querySelector('#draw-overlay'); if (old) old.remove();
+    const pools = [
+      ['fav-unchatted', '收藏但没聊过', r => r.isFav && !roleHasChatHistory(r)],
+      ['fav', '所有收藏', r => r.isFav],
+      ['chatted', '聊过的（好久没聊的优先）', r => roleHasChatHistory(r)],
+      ['all', '全部角色卡', () => true],
+    ];
+    const live = scannedRoles.filter(r => !roleIsDeleted(r));
+    const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop'; overlay.id = 'draw-overlay';
+    const backSvg = `<svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="#cfc6ec" stroke-width="1"><circle cx="32" cy="32" r="22" opacity=".45"/><circle cx="32" cy="32" r="14" opacity=".25"/><path d="M32 14 L34.6 29.4 L50 32 L34.6 34.6 L32 50 L29.4 34.6 L14 32 L29.4 29.4 Z" fill="#cfc6ec" fill-opacity=".14"/></svg>`;
+    overlay.innerHTML = `<section class="wardrobe-detail" style="max-width:340px;width:100%;display:grid;gap:14px;text-align:center;padding:14px">
+      ${dlgHead('今天聊谁', 'data-dr-back')}
+      <select data-dr-pool style="font-size:16px;height:40px;border-radius:10px;text-align:center;text-align-last:center">${pools.map(([k, t, f]) => `<option value="${k}">${t}（${live.filter(f).length}）</option>`).join('')}</select>
+      <div data-dr-stage style="perspective:900px;height:236px;display:flex;align-items:center;justify-content:center">
+        <div data-dr-card style="width:164px;height:226px;position:relative;transform-style:preserve-3d;-webkit-transform-style:preserve-3d;transition:transform .8s cubic-bezier(.3,1.4,.5,1)">
+          <div style="position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:14px;background:linear-gradient(160deg,#36304a,#1c1a24);box-shadow:0 10px 28px #0009;overflow:hidden">
+            <div style="position:absolute;inset:8px;border:1px solid #cfc6ec40;border-radius:9px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px">${backSvg}<div style="font-size:10px;letter-spacing:.4em;color:#cfc6ecaa;padding-left:.4em">TODAY · WHO</div></div>
+          </div>
+          <div data-dr-face style="position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;transform:rotateY(180deg);border-radius:14px;background:linear-gradient(170deg,#f6f4f9,#e8e4ef);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:14px;box-sizing:border-box;box-shadow:0 10px 28px #0009"></div>
+        </div>
+      </div>
+      <div style="display:flex;gap:10px"><button type="button" data-dr-go style="flex:1;height:40px;border-radius:999px;font-size:14px;letter-spacing:.12em">抽一张</button><a data-dr-open target="_blank" rel="noopener" style="display:none;flex:1;height:40px;line-height:38px;box-sizing:border-box;border-radius:999px;border:1px solid #a99cf5;color:#e6e0ff;text-decoration:none;font-size:14px;letter-spacing:.12em">去聊天</a></div>
+      <div data-dr-tip style="color:var(--dim);font-size:12px;letter-spacing:.04em;line-height:1.6">点「抽一张」，今天陪你的是谁？</div>
+    </section>`;
+    panel.appendChild(overlay);
+    const q = x => overlay.querySelector(x); let flipped = false, last = '';
+    overlay.querySelectorAll('[data-dr-back]').forEach(b => b.onclick = () => overlay.remove());
+    q('[data-dr-go]').onclick = () => {
+      const [, , f] = pools.find(p => p[0] === q('[data-dr-pool]').value) || pools[0];
+      let pool = live.filter(f); if (!pool.length) { q('[data-dr-tip]').textContent = '这个范围里没有卡（先扫描一下角色卡？）'; return; }
+      if (q('[data-dr-pool]').value === 'chatted') { pool = pool.slice().sort((a, b) => (Number(a.lastChatAt || a.lastCheckedAt) || 0) - (Number(b.lastChatAt || b.lastCheckedAt) || 0)).slice(0, Math.max(5, Math.ceil(pool.length / 3))); }
+      if (pool.length > 1) pool = pool.filter(r => String(r.id) !== last);
+      const pick = pool[Math.floor(Math.random() * pool.length)]; last = String(pick.id);
+      const card = q('[data-dr-card]'), go = q('[data-dr-go]'); go.disabled = true;
+      const reveal = () => {
+        const tags = (Array.isArray(pick.tags) ? pick.tags : []).slice(0, 3);
+        q('[data-dr-face]').innerHTML = `<div style="position:absolute;inset:8px;border:1px solid #2b235018;border-radius:9px;pointer-events:none"></div><div class="dr-sub" style="font-size:9px;letter-spacing:.4em;padding-left:.4em">TODAY</div>${pick.avatarUrl ? `<img src="${escapeHtml(pick.avatarUrl)}" style="width:64px;height:64px;border-radius:50%;object-fit:cover;border:2px solid #fff;box-shadow:0 2px 8px #0002">` : ''}<div style="font-size:17px;font-weight:600;line-height:1.35;letter-spacing:.06em;overflow-wrap:anywhere;max-height:3.2em;overflow:hidden">${escapeHtml(pick.name || '未命名')}</div>${pick.authorName ? `<div class="dr-sub" style="font-size:10px;letter-spacing:.08em">by ${escapeHtml(pick.authorName)}</div>` : ''}${tags.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px;justify-content:center;margin-top:2px">${tags.map(t => `<span style="font-size:10px;padding:1px 7px;border-radius:999px;border:1px solid #2b235030;letter-spacing:.04em">${escapeHtml(typeof t === 'string' ? t : (t?.name || ''))}</span>`).join('')}</div>` : ''}`;
+        card.style.transform = 'rotateY(180deg)'; flipped = true;
+        const a = q('[data-dr-open]'); a.href = `/chat?roleId=${encodeURIComponent(pick.id)}`; a.style.display = 'block';
+        go.textContent = '再抽一次'; go.disabled = false; q('[data-dr-tip]').textContent = roleHasChatHistory(pick) ? '你们聊过的，去续上故事吧' : '还没聊过，去打个招呼吧';
+      };
+      if (flipped) { card.style.transform = 'rotateY(0deg)'; setTimeout(() => { card.style.transform = 'rotateY(720deg)'; setTimeout(() => { card.style.transition = 'none'; card.style.transform = 'rotateY(0deg)'; void card.offsetWidth; card.style.transition = ''; reveal(); }, 820); }, 400); }
+      else { card.style.transform = 'rotateY(540deg)'; setTimeout(() => { card.style.transition = 'none'; card.style.transform = 'rotateY(180deg)'; void card.offsetWidth; card.style.transition = ''; reveal(); }, 820); }
+    };
+  }
+
+  // ================= 4.4.0：🍪 对话生成分享图 =================
+  const SHARE_THEMES = {
+    dream: { name: '梦幻紫', bg: ['#2a2150', '#5b3f8f'], title: '#ffffff', sub: '#d9cfff', me: '#f1ecff', meText: '#2b2350', ai: '#ffffff22', aiText: '#ffffff', name: '#e9e2ff' },
+    paper: { name: '奶油纸', bg: ['#fbf6ec', '#f1e7d3'], title: '#4a3b2a', sub: '#8a7a64', me: '#e8d7b8', meText: '#3d2f20', ai: '#ffffff', aiText: '#3d2f20', name: '#7a6046' },
+    night: { name: '夜色', bg: ['#0e1420', '#1c2a40'], title: '#e6eefc', sub: '#8ea2c4', me: '#3a6ea5', meText: '#ffffff', ai: '#26344d', aiText: '#e6eefc', name: '#a9c2ea' },
+    sakura: { name: '樱花粉', bg: ['#fff0f4', '#ffd9e4'], title: '#7a2f4a', sub: '#b06a85', me: '#ff9fbc', meText: '#ffffff', ai: '#ffffff', aiText: '#5a2a3c', name: '#b0477a' },
+  };
+  async function openShareImageDialog(role) {
+    const id = role?.id || currentChatRoleId(); if (!id) { showToast('先打开一张卡的聊天页，或在「角色存档」页选一张卡。', 'err'); return; }
+    role = role || scannedRoles.find(r => String(r.id) === String(id)) || { id: String(id), name: (document.title || '').replace(/\s*[-|–].*$/, '') || '角色' };
+    const old = panel.querySelector('#share-img-overlay'); if (old) old.remove();
+    const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop'; overlay.id = 'share-img-overlay';
+    overlay.innerHTML = `<section class="wardrobe-detail" style="max-width:380px;width:100%;height:min(88vh,680px);display:flex;flex-direction:column;gap:8px;overflow:hidden">
+      <div class="mc-dhead"><button aria-label="返回" type="button" data-si-back><svg width="16" height="16" viewBox="0 0 16 16" style="display:block"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><b class="mc-dt">🍪 分享图：${escapeHtml(role.name || '')}</b><button type="button" data-si-back>×</button></div>
+      <div style="display:flex;gap:6px;align-items:center;font-size:12px"><select data-si-session style="flex:1;min-width:0;font-size:16px"><option>读取中…</option></select></div>
+      <div data-si-list style="flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;gap:5px;align-content:start;font-size:12px"></div>
+      <div style="display:grid;gap:6px;border-top:1px solid var(--border);padding-top:8px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12px"><span>风格</span>${Object.entries(SHARE_THEMES).map(([k, t], i) => `<label style="display:flex;align-items:center;gap:3px"><input type="radio" name="si-theme" value="${k}" ${i === 0 ? 'checked' : ''}>${t.name}</label>`).join('')}</div>
+        <div style="display:flex;gap:6px;font-size:12px;align-items:center"><label><input type="checkbox" data-si-hideme> 我的名字写成「我」</label><input data-si-myname placeholder="我的名字（可不填）" style="flex:1;min-width:0;font-size:16px"></div>
+        <button type="button" data-si-make disabled style="font-weight:700">生成图片</button>
+      </div></section>`;
+    panel.appendChild(overlay);
+    const q = x => overlay.querySelector(x);
+    overlay.querySelectorAll('[data-si-back]').forEach(b => b.onclick = () => { chatSearchState.cancel = true; overlay.remove(); });
+    let sessions = [], msgs = [];
+    try { sessions = await roleSessions(role); } catch (e) { q('[data-si-list]').textContent = '读取失败：' + String(e?.message || e).slice(0, 60); return; }
+    if (!sessions.length) { q('[data-si-list]').textContent = '这张卡没有可用的对话（没聊过，或还没扫描到当前对话）。'; q('[data-si-session]').innerHTML = ''; return; }
+    q('[data-si-session]').innerHTML = sessions.map((x, i) => `<option value="${i}">${escapeHtml(x.label)}</option>`).join('');
+    const picked = new Set();
+    const countBtn = () => { q('[data-si-make]').disabled = !picked.size; q('[data-si-make]').textContent = picked.size ? `用选中的 ${picked.size} 条生成图片` : '先勾选几条消息（建议 2～12 条）'; };
+    const load = async () => {
+      picked.clear(); countBtn(); q('[data-si-list]').innerHTML = '<div style="color:var(--dim)">正在读取消息…</div>'; chatSearchState.cancel = false;
+      try { msgs = await loadSessionDialogs(String(role.id), sessions[Number(q('[data-si-session]').value) || 0].sessionId); } catch (e) { q('[data-si-list]').textContent = '读取失败：' + dialogFailReason(e); return; }
+      const recent = msgs.slice(-80);
+      const offset = msgs.length - recent.length;
+      q('[data-si-list]').innerHTML = (offset ? `<div style="color:var(--dim)">只显示最近 80 条（共 ${msgs.length} 条）</div>` : '') + recent.map((m, i) => `<label style="display:flex;gap:6px;align-items:flex-start;padding:6px;border:1px solid var(--border);border-radius:8px;${m.role === 'user' ? 'background:#ffffff08' : ''}"><input type="checkbox" data-si-m="${offset + i}" style="width:18px;height:18px;flex:none;margin-top:1px"><span style="min-width:0;overflow-wrap:anywhere"><b style="color:${m.role === 'user' ? '#9fd8ff' : '#d9cfff'}">${m.role === 'user' ? '我' : escapeHtml(role.name || '角色')}</b>：${escapeHtml(m.text.length > 120 ? m.text.slice(0, 120) + '…' : m.text)}</span></label>`).join('');
+      const box = q('[data-si-list]'); box.scrollTop = box.scrollHeight;
+    };
+    q('[data-si-list]').addEventListener('change', e => { const c = e.target.closest('[data-si-m]'); if (!c) return; c.checked ? picked.add(Number(c.dataset.siM)) : picked.delete(Number(c.dataset.siM)); countBtn(); });
+    q('[data-si-session]').onchange = load; await load();
+    q('[data-si-make]').onclick = async () => {
+      const list = [...picked].sort((a, b) => a - b).map(i => msgs[i]).filter(Boolean);
+      const theme = SHARE_THEMES[overlay.querySelector('input[name="si-theme"]:checked')?.value] || SHARE_THEMES.dream;
+      const myName = q('[data-si-hideme]').checked ? '我' : (q('[data-si-myname]').value.trim() || '我');
+      let url; try { url = await renderShareImage(role, list, theme, myName); } catch (e) { showToast('生成失败：' + String(e?.message || e).slice(0, 60), 'err'); return; }
+      const view = document.createElement('div'); view.className = 'wardrobe-detail-backdrop';
+      view.innerHTML = `<section class="wardrobe-detail" style="max-width:380px;width:100%;max-height:90vh;display:flex;flex-direction:column;gap:8px;overflow:hidden"><div class="mc-dhead"><span></span><b class="mc-dt">预览（手机上可以长按图片保存）</b><button type="button" data-close>×</button></div><div style="flex:1;min-height:0;overflow:auto"><img src="${url}" style="width:100%;display:block;border-radius:8px"></div><button type="button" data-dl style="font-weight:700">💾 保存图片</button></section>`;
+      panel.appendChild(view); view.querySelector('[data-close]').onclick = () => view.remove();
+      view.querySelector('[data-dl]').onclick = async () => { const blob = await (await fetch(url)).blob(); downloadBlobFile(`MufyCard_${String(role.name || '对话').replace(/[\\/:*?"<>|]/g, '_').slice(0, 30)}.png`, blob); };
+    };
+  }
+  async function renderShareImage(role, list, theme, myName) {
+    const W0 = 750, pad = 44, bubbleMax = 520, fs = 26, lh = 40;
+    const c = document.createElement('canvas'), x = c.getContext('2d');
+    const font = (size, weight = 400) => `${weight} ${size}px "PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif`;
+    const wrap = (text, maxW) => { x.font = font(fs); const lines = []; for (const para of String(text).split('\n')) { let cur = ''; for (const ch of [...para]) { if (x.measureText(cur + ch).width > maxW && cur) { lines.push(cur); cur = ch; } else cur += ch; } lines.push(cur); } return lines; };
+    const items = list.map(m => { const lines = wrap(m.text.length > 900 ? m.text.slice(0, 900) + '…' : m.text, bubbleMax - 40); x.font = font(fs); const w = Math.min(bubbleMax, Math.max(...lines.map(l => x.measureText(l).width)) + 40); return { m, lines, w, h: lines.length * lh + 28 }; });
+    const headerH = 150, footerH = 90; let H = headerH + footerH; for (const it of items) H += it.h + 52;
+    c.width = W0; c.height = Math.min(H, 30000);
+    const g = x.createLinearGradient(0, 0, 0, c.height); g.addColorStop(0, theme.bg[0]); g.addColorStop(1, theme.bg[1]); x.fillStyle = g; x.fillRect(0, 0, W0, c.height);
+    x.fillStyle = theme.title; x.font = font(38, 800); x.fillText(String(role.name || '角色').slice(0, 18), pad, 78);
+    x.fillStyle = theme.sub; x.font = font(22); x.fillText(`${myName} 与 ${String(role.name || '角色').slice(0, 12)} 的对话 · ${new Date().toLocaleDateString('zh-CN')}`, pad, 118);
+    let y = headerH;
+    const rr = (X, Y, w, h, r) => { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); };
+    for (const it of items) {
+      const me = it.m.role === 'user', X = me ? W0 - pad - it.w : pad;
+      x.fillStyle = theme.name; x.font = font(20, 700); const label = me ? myName : String(role.name || '角色').slice(0, 14);
+      x.fillText(label, me ? W0 - pad - x.measureText(label).width : pad + 4, y + 20);
+      y += 32; x.fillStyle = me ? theme.me : theme.ai; rr(X, y, it.w, it.h, 22); x.fill();
+      x.fillStyle = me ? theme.meText : theme.aiText; x.font = font(fs);
+      it.lines.forEach((l, i) => x.fillText(l, X + 20, y + 14 + (i + 1) * lh - 10));
+      y += it.h + 20;
+      if (y > c.height - footerH) break;
+    }
+    x.fillStyle = theme.sub; x.font = font(18); const foot = '— 来自 MufyCard 找卡助手 —'; x.fillText(foot, (W0 - x.measureText(foot).width) / 2, c.height - 40);
+    return c.toDataURL('image/png');
+  }
+  // ================= 4.3.9：导出聊天记录（当前对话 + 存档，TXT 或 Word） =================
+  async function openChatExportDialog(role) {
+    if (!role || !role.id) { showToast('没找到这张卡。', 'err'); return; }
+    const old = panel.querySelector('#chat-export-overlay'); if (old) old.remove();
+    const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop'; overlay.id = 'chat-export-overlay';
+    overlay.innerHTML = `<section class="wardrobe-detail" style="max-width:360px;width:100%;max-height:min(86vh,600px);display:flex;flex-direction:column;gap:8px;overflow:hidden">
+      <div class="mc-dhead"><span></span><b class="mc-dt">📥 导出聊天：${escapeHtml(role.name || '未命名角色')}</b><button type="button" data-close>×</button></div>
+      <div data-ce-body style="flex:1;min-height:0;overflow-y:auto;display:grid;gap:6px;align-content:start;font-size:12px"><div style="color:var(--dim)">正在读取这张卡的对话和存档列表…</div></div>
+      <div style="display:grid;gap:6px;border-top:1px solid var(--border);padding-top:8px">
+        <div style="display:flex;gap:10px;font-size:12px;align-items:center"><span>格式</span><label><input type="radio" name="ce-fmt" value="txt" checked> TXT</label><label><input type="radio" name="ce-fmt" value="doc"> Word</label><label style="margin-left:auto"><input type="checkbox" data-ce-time checked> 带时间</label></div>
+        <div data-ce-status style="font-size:11px;color:var(--dim)"></div>
+        <button type="button" data-ce-go disabled style="font-weight:700">导出</button>
+      </div></section>`;
+    panel.appendChild(overlay);
+    let cancelled = false; const close = () => { cancelled = true; chatSearchState.cancel = true; overlay.remove(); };
+    overlay.querySelector('[data-close]').onclick = close;
+    const body = overlay.querySelector('[data-ce-body]'), status = overlay.querySelector('[data-ce-status]'), go = overlay.querySelector('[data-ce-go]');
+    let sessions = [];
+    try { sessions = await roleSessions(role); } catch (e) { body.innerHTML = `<div style="color:#ff9aa8">读取失败：${escapeHtml(String(e?.message || e).slice(0, 80))}</div>`; return; }
+    if (cancelled) return;
+    if (!sessions.length) { body.innerHTML = '<div style="color:var(--dim)">这张卡没有可导出的对话（没聊过，或扫描时没读到当前对话）。</div>'; return; }
+    body.innerHTML = `<div style="display:flex;gap:6px"><button type="button" data-ce-all>全选</button><button type="button" data-ce-none>全不选</button></div>` + sessions.map((x, i) => `<label style="display:flex;gap:8px;align-items:center;padding:6px;border:1px solid var(--border);border-radius:8px"><input type="checkbox" data-ce-s="${i}" checked style="width:18px;height:18px"><span style="flex:1;overflow-wrap:anywhere">${escapeHtml(x.label)}${Number.isFinite(x.total) ? `<small style="color:var(--dim)"> · 约 ${x.total} 条</small>` : ''}</span></label>`).join('');
+    const checks = () => [...body.querySelectorAll('[data-ce-s]')];
+    const syncBtn = () => { const n = checks().filter(c => c.checked).length; go.disabled = !n; go.textContent = n ? `导出选中的 ${n} 段对话` : '请先勾选'; };
+    body.querySelector('[data-ce-all]').onclick = () => { checks().forEach(c => c.checked = true); syncBtn(); };
+    body.querySelector('[data-ce-none]').onclick = () => { checks().forEach(c => c.checked = false); syncBtn(); };
+    body.addEventListener('change', syncBtn); syncBtn();
+    go.onclick = async () => {
+      const picked = checks().filter(c => c.checked).map(c => sessions[Number(c.dataset.ceS)]);
+      const fmt = overlay.querySelector('input[name="ce-fmt"]:checked')?.value || 'txt', withTime = overlay.querySelector('[data-ce-time]').checked;
+      go.disabled = true; chatSearchState.cancel = false;
+      const parts = []; let total = 0;
+      for (let i = 0; i < picked.length; i++) {
+        const sx = picked[i];
+        try { const msgs = await loadSessionDialogs(String(role.id), sx.sessionId, page => { status.textContent = `正在读取「${sx.label}」第 ${page} 页（${i + 1}/${picked.length}）…`; }); parts.push({ label: sx.label, msgs }); total += msgs.length; }
+        catch (e) { if (cancelled) return; parts.push({ label: sx.label, msgs: [], error: dialogFailReason(e) }); }
+      }
+      if (cancelled) return;
+      const who = m => m.role === 'user' ? '我' : (role.name || '角色');
+      const when = m => withTime && m.time ? new Date(m.time).toLocaleString('zh-CN', { hour12: false }) : '';
+      const stamp = new Date().toISOString().slice(0, 10), safeName = String(role.name || '角色').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
+      if (fmt === 'txt') {
+        const txt = [`${role.name || '未命名角色'} · 聊天记录（导出于 ${new Date().toLocaleString('zh-CN', { hour12: false })}）`, ''].concat(...parts.map(p => [`==================== ${p.label} ====================`, p.error ? `（读取失败：${p.error}）` : '', ...p.msgs.map(m => `【${who(m)}】${when(m) ? ' ' + when(m) : ''}\n${m.text}\n`), ''])).join('\n');
+        downloadBlobFile(`MufyCard聊天_${safeName}_${stamp}.txt`, new Blob(['﻿', txt], { type: 'text/plain;charset=utf-8' }));
+      } else {
+        const esc = t => escapeHtml(t).replace(/\n/g, '<br>');
+        const html = `<html><head><meta charset="utf-8"><title>${escapeHtml(role.name || '')}</title><style>body{font-family:"Microsoft YaHei","PingFang SC",sans-serif;font-size:11pt;line-height:1.6}h1{font-size:16pt}h2{font-size:13pt;color:#5b4bb5;border-bottom:1px solid #ccc;margin-top:18pt}.who{font-weight:bold;color:#333}.me{color:#2a6fb0}.t{color:#999;font-size:9pt;font-weight:normal}p{margin:0 0 8pt}</style></head><body><h1>${escapeHtml(role.name || '未命名角色')} · 聊天记录</h1><p class="t">导出于 ${escapeHtml(new Date().toLocaleString('zh-CN', { hour12: false }))}</p>${parts.map(p => `<h2>${escapeHtml(p.label)}</h2>${p.error ? `<p>（读取失败：${escapeHtml(p.error)}）</p>` : ''}${p.msgs.map(m => `<p><span class="who ${m.role === 'user' ? 'me' : ''}">${escapeHtml(who(m))}</span>${when(m) ? ` <span class="t">${escapeHtml(when(m))}</span>` : ''}<br>${esc(m.text)}</p>`).join('')}`).join('')}</body></html>`;
+        downloadBlobFile(`MufyCard聊天_${safeName}_${stamp}.doc`, new Blob(['﻿', html], { type: 'application/msword;charset=utf-8' }));
+      }
+      status.textContent = `已导出 ${parts.length} 段对话，共 ${total} 条消息。${parts.some(p => p.error) ? '有的读取失败，文件里有标注。' : ''}`;
+      go.disabled = false; showToast(`已导出 ${total} 条聊天记录`, 'ok');
+    };
   }
   function snippetAround(text, q, radius) {
     const i = text.toLocaleLowerCase().indexOf(q); if (i < 0) return escapeHtml(text.slice(0, radius * 2));
@@ -5001,7 +6145,7 @@
     return { id: r.id, name: diagCut(r.name, 30), linkStatus: r.linkStatus, detailScanned: Boolean(r._detailScanned), detailError: diagCut(r.detailError || '', 120), isFav: Boolean(r.isFav), hasChatHistory: Boolean(r.hasChatHistory), lastSessionId: Boolean(r.lastSessionId), authorName: diagCut(r.authorName || '', 20), authorId: Boolean(r.authorId), tags: Array.isArray(r.tags) ? r.tags.length : 0, maskName: diagCut(r.maskName || '', 20), archiveCount: r.archiveCount, lastCheckedAt: r.lastCheckedAt ? new Date(r.lastCheckedAt).toISOString() : '', fromTrend: Boolean(r._fromTrend) };
   }
   async function diagEnvironment() {
-    const env = { script: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '4.3.7', manager: (typeof GM_info !== 'undefined' && `${GM_info?.scriptHandler || '?'} ${GM_info?.version || ''}`.trim()) || '未知', ua: navigator.userAgent, lang: navigator.language, screen: `${screen.width}x${screen.height}@${W.devicePixelRatio || 1}`, viewport: `${W.innerWidth}x${W.innerHeight}`, page: location.pathname + (currentChatRoleId() ? '?roleId=…' : ''), time: new Date().toISOString() };
+    const env = { script: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || MUFYCARD_VERSION, manager: (typeof GM_info !== 'undefined' && `${GM_info?.scriptHandler || '?'} ${GM_info?.version || ''}`.trim()) || '未知', ua: navigator.userAgent, lang: navigator.language, screen: `${screen.width}x${screen.height}@${W.devicePixelRatio || 1}`, viewport: `${W.innerWidth}x${W.innerHeight}`, page: location.pathname + (currentChatRoleId() ? '?roleId=…' : ''), time: new Date().toISOString() };
     env.storage = {
       gmAsync: typeof GM !== 'undefined' && typeof GM.setValue === 'function', gmSync: typeof GM_setValue === 'function', unsafeWindow: typeof unsafeWindow !== 'undefined', jszip: typeof JSZip !== 'undefined', gmXhr: typeof GM_xmlhttpRequest === 'function' || (typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function')
     };
@@ -5009,7 +6153,7 @@
     try { await new Promise((res, rej) => { const q = W.indexedDB.open('mufycard_diag_probe', 1); q.onsuccess = () => { q.result.close(); res(); }; q.onerror = () => rej(q.error); setTimeout(() => rej(new Error('超时')), 4000); }); env.storage.indexedDB = true; } catch (e) { env.storage.indexedDB = 'ERR ' + diagCut(e?.message || e, 40); }
     try { const est = await navigator.storage?.estimate?.(); if (est) env.storage.quotaMB = `${Math.round((est.usage || 0) / 1048576)}/${Math.round((est.quota || 0) / 1048576)}`; } catch (_) {}
     scanStoredAuth();
-    env.login = { hasToken: Boolean(authToken), account: ACCOUNT_CACHE_ID === 'anonymous' ? 'anonymous' : '已登录', accountMatchesNow: currentAccountCacheId() === ACCOUNT_CACHE_ID };
+    env.login = { hasToken: Boolean(authToken), account: ACCOUNT_CACHE_ID === 'anonymous' ? 'anonymous' : '已登录', accountMatchesNow: currentAccountCacheId() === ACCOUNT_CACHE_ID, tokenExpiresInMin: jwtExpMs(authToken) ? Math.round((jwtExpMs(authToken) - Date.now()) / 60000) : '看不出', storedTokens: readStorageTokens().length, autoRefreshed: authRefreshCount };
     env.scan = { running: scanRunning, paused: scanPaused, roles: scannedRoles.length, detailDone: scannedRoles.filter(r => r._detailScanned).length };
     return env;
   }
@@ -5098,7 +6242,7 @@
     },
     async 'more-link-import'() {
       const live = scannedRoles.filter(r => !roleIsDeleted(r));
-      return { chatListCards: live.length, cardsWithKnownShareCode: live.filter(r => r.shareCode).length, lastImport: lastLinkImportDebug };
+      return { chatListCards: live.length, cardsWithKnownShareCode: live.filter(r => r.shareCode).length, lastImport: lastLinkImportDebug, linkOnly: { checked: live.filter(r => typeof r.linkOnly === 'boolean').length, linkOnly: live.filter(r => r.linkOnly === true).length, withAuthorId: live.filter(r => r.authorId).length, nsfwQueryAccepted: linkOnlyNsfwOk } };
     },
     async 'more-chat-assist'() {
       const rid = currentChatRoleId(); const sc = rid ? findChatScroller() : null;
@@ -5225,7 +6369,7 @@
     const old = panel.querySelector('#link-import-overlay'); if (old) old.remove();
     const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop'; overlay.id = 'link-import-overlay';
     overlay.innerHTML = `<section class="wardrobe-detail" style="max-width:380px;width:100%;height:min(86vh,640px);display:flex;flex-direction:column;gap:8px;overflow:hidden">
-      <div style="display:flex;align-items:center;gap:8px"><button type="button" data-li-back>← 返回</button><b style="flex:1;text-align:center">🔗 导入链接</b><button type="button" data-li-back aria-label="关闭">×</button></div>
+      <div class="mc-dhead"><button aria-label="返回" type="button" data-li-back><svg width="16" height="16" viewBox="0 0 16 16" style="display:block"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><b class="mc-dt">🔗 导入链接</b><button type="button" data-li-back aria-label="关闭">×</button></div>
       <div style="flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;gap:8px;align-content:start">
         <p style="margin:0;font-size:12px;color:#bdbdca">把角色链接粘贴到下面，可以带着卡名、标签等文字，一行一个或一大段都行。支持分享链接（<code>shareCode=…</code>）和 <code>roleId=数字</code> 链接。分享链接会在<b>你这个账号的聊天列表</b>里核对：聊过、能打开的算有效，聊天列表里没有的算无效。需要先在「角色卡」页扫描过一次。</p>
         <textarea data-li-text rows="5" placeholder="例如：\n校园时刻【傲娇/毒舌】\nhttps://roludoc.com/chat?shareCode=…" style="width:100%;box-sizing:border-box;font-size:16px;resize:vertical"></textarea>
@@ -5402,7 +6546,7 @@
     overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:12px;background:#000a;color:var(--fg);font-size:13px;';
     const groupsHtml = DIAG_GROUPS.map(g => `<fieldset style="border:1px solid var(--border);border-radius:9px;padding:6px 8px;margin:0"><legend style="padding:0 4px;font-size:12px;color:#d2c9ff">${escapeHtml(g.group)} <button type="button" data-diag-all="${escapeHtml(g.group)}" style="padding:2px 7px;font-size:10px">全选</button></legend><div style="display:flex;flex-wrap:wrap;gap:4px 10px">${g.items.map(it => `<label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:3px 0"><input type="checkbox" data-diag-mod="${it[0]}" ${diagState.modules.has(it[0]) ? 'checked' : ''} style="width:16px;height:16px">${escapeHtml(it[1])}</label>`).join('')}</div></fieldset>`).join('');
     overlay.innerHTML = `<section id="diag-root" class="wardrobe-detail" style="max-width:380px;width:100%;max-height:92vh;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;gap:9px">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><button type="button" data-diag-back>← 返回</button><strong>🩺 诊断</strong><button type="button" data-diag-close>×</button></div>
+      <div class="mc-dhead"><button aria-label="返回" type="button" data-diag-back><svg width="16" height="16" viewBox="0 0 16 16" style="display:block"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><b class="mc-dt">🩺 诊断</b><button type="button" data-diag-close>×</button></div>
       <div style="font-size:11px;color:var(--dim);line-height:1.5">① 勾选出问题的模块 → ② 可以再挑出有问题的卡（可选，最多 3 张）→ ③ 点「开始诊断」。报告里不包含聊天内容和登录凭证。</div>
       ${groupsHtml}
       <div style="display:grid;gap:5px"><div style="font-size:12px">有问题的卡（可选）：</div><input data-diag-search type="search" autocomplete="off" placeholder="搜索所选模块里的卡名" style="font-size:16px;min-width:0"><div data-diag-picked style="display:flex;flex-wrap:wrap;gap:5px"></div><div data-diag-results style="display:grid;gap:4px;max-height:150px;overflow:auto"></div></div>
@@ -5414,7 +6558,7 @@
       </section>
       <div data-diag-resultbox style="display:none;position:fixed;inset:0;z-index:2147483647;align-items:center;justify-content:center;padding:14px;background:#000b">
        <section id="diag-result-card" class="wardrobe-detail" style="max-width:360px;width:100%;max-height:88vh;overflow-y:auto;display:grid;gap:8px">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><button type="button" data-diag-result-back>← 返回</button><strong>✅ 诊断完成</strong><button type="button" data-diag-result-close>×</button></div>
+        <div class="mc-dhead"><button aria-label="返回" type="button" data-diag-result-back><svg width="16" height="16" viewBox="0 0 16 16" style="display:block"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><b class="mc-dt">✅ 诊断完成</b><button type="button" data-diag-result-close>×</button></div>
         <div style="font-size:11px;color:var(--dim);line-height:1.5">报告不会自动发送。点「一键复制」或「发送到邮箱」才会处理。报告里没有聊天内容和登录凭证。</div>
         <textarea data-diag-result readonly style="width:100%;height:180px;box-sizing:border-box;font-size:11px;font-family:monospace;background:#15151b;color:var(--fg);border:1px solid var(--border);border-radius:7px"></textarea>
         <div style="display:flex;gap:6px"><button type="button" data-diag-copy style="flex:1;padding:9px">一键复制</button><button type="button" data-diag-send style="flex:1;padding:9px">发送到邮箱</button></div>
@@ -5505,6 +6649,8 @@
         }
       });
       card.appendChild(action);
+      { const ex = document.createElement('button'); ex.type = 'button'; ex.className = 'archive-refresh'; ex.textContent = '📥 导出聊天记录'; ex.addEventListener('click', () => void openChatExportDialog(role)); card.appendChild(ex);
+        const si = document.createElement('button'); si.type = 'button'; si.className = 'archive-refresh'; si.textContent = '🍪 生成分享图'; si.addEventListener('click', () => void openShareImageDialog(role)); card.appendChild(si); }
       const refresh = document.createElement('button');
       refresh.type = 'button';
       refresh.className = 'archive-refresh';
@@ -5578,6 +6724,8 @@
     roleName.className = 'role-name';
     roleName.textContent = role.name || '未命名';
     titleWrap.append(selectBox, roleName);
+    if ((!role.linkStatus || role.linkStatus === 'unknown') && role.detailError) { const why = document.createElement('div'); why.textContent = `待确认原因：${String(role.detailError).slice(0, 70)}`; why.style.cssText = 'font-size:10px;color:#e6b86a;line-height:1.4;margin-top:2px;overflow-wrap:anywhere'; queueMicrotask(() => { try { titleWrap.parentElement && titleWrap.parentElement.insertBefore(why, titleWrap.nextSibling); } catch (_) {} }); }
+    if (role.linkOnly === true) { const lb = document.createElement('span'); lb.textContent = '仅链接'; lb.title = '没公开：作者主页和搜索里找不到'; lb.style.cssText = 'flex:none;font-size:10px;line-height:1.4;padding:1px 6px;margin-left:4px;border-radius:999px;border:1px solid #8b7cf680;color:#cfc6ff;white-space:nowrap'; titleWrap.appendChild(lb); }
 
     top.appendChild(titleWrap);
     const favBtn = document.createElement('button');
@@ -5634,6 +6782,7 @@
         case 'unknown': return !role.linkStatus || role.linkStatus === 'unknown';
         case 'fav-unchatted': return !!role.isFav && !roleIsDeleted(role) && !roleHasChatHistory(role) && (!chatGreetingFolderIds || chatGreetingFolderIds.has(String(role.id)));
         case 'fav-chatted': return !!role.isFav && roleHasChatHistory(role);
+        case 'link-only': return role.linkOnly === true;
         case 'authors': return !!String(role.authorName || '').trim() && role.authorName !== '未知作者';
         default: return true;
       }
@@ -5646,6 +6795,7 @@
   function syncRoleActionVisibility() {
     const chatRow = panel?.querySelector('#chat-bulk');
     if (chatRow) chatRow.hidden = !(activeTab === 'roles' && activeRoleFilter === 'fav-unchatted');
+    { const lo = panel?.querySelector('#link-only-bar'); if (lo) { lo.hidden = !(activeTab === 'roles' && activeRoleFilter === 'link-only'); lo.style.display = lo.hidden ? 'none' : 'grid'; if (!lo.hidden) updateLinkOnlyStatus(); } }
     const roleActions = panel?.querySelector('.role-action-row');
     const roleSearch = panel?.querySelector('.role-search-row');
     if (roleActions) { roleActions.hidden = false; const folder=roleActions.querySelector('#btn-add-to-folder'); const author=roleActions.querySelector('#author-folder-btn'); const select=roleActions.querySelector('#btn-select-visible'); const fav=roleActions.querySelector('#btn-favorite-selected'); if(activeRoleFilter==='trending'){ roleActions.style.gridTemplateColumns='repeat(2,minmax(0,1fr))'; if(folder)folder.style.display='none'; if(author)author.style.display='none'; if(select)select.style.display=''; if(fav)fav.style.display=''; } else { roleActions.style.gridTemplateColumns=''; if(folder)folder.style.display=''; if(author)author.style.display=''; if(select)select.style.display=''; if(fav)fav.style.display=''; } }
@@ -5748,12 +6898,189 @@
     } finally { updateRoleBulkButtonState(); }
   }
 
+  // ================= 4.3.9：扫描变化记录 =================
+  const SCAN_CHANGES_KEY = 'mufycard_scan_changes_v1';
+  let scanChangeLogs = null;
+  async function loadScanChangeLogs() { if (scanChangeLogs) return scanChangeLogs; try { scanChangeLogs = JSON.parse(await persistentReadAsync(SCAN_CHANGES_KEY, '[]') || '[]'); } catch (_) { scanChangeLogs = []; } if (!Array.isArray(scanChangeLogs)) scanChangeLogs = []; return scanChangeLogs; }
+  function recordScanChanges(priorSnap, roles) {
+    if (!priorSnap || !priorSnap.size) return null; // 第一次扫描没有对比对象
+    const now = new Map(roles.map(r => [String(r.id), r]));
+    const pick = (id, r, p) => ({ id, name: (r && r.name) || (p && p.name) || '' });
+    const added = [], removed = [], died = [], revived = [], favAdded = [], favRemoved = [];
+    for (const [id, r] of now) {
+      const p = priorSnap.get(id);
+      if (!p) { added.push(pick(id, r)); continue; }
+      const deadNow = roleIsDeleted(r);
+      if (deadNow && !p.dead) died.push(pick(id, r, p)); else if (!deadNow && p.dead) revived.push(pick(id, r, p));
+      if (!!r.isFav !== p.fav) (r.isFav ? favAdded : favRemoved).push(pick(id, r, p));
+    }
+    for (const [id, p] of priorSnap) if (!now.has(id)) removed.push({ id, name: p.name });
+    const parts = [added.length && `新增 ${added.length}`, removed.length && `消失 ${removed.length}`, died.length && `新失效 ${died.length}`, revived.length && `恢复 ${revived.length}`, favAdded.length && `新收藏 ${favAdded.length}`, favRemoved.length && `取消收藏 ${favRemoved.length}`].filter(Boolean);
+    if (!parts.length) return null;
+    const log = { at: Date.now(), summary: parts.join('，'), added, removed, died, revived, favAdded, favRemoved };
+    void (async () => { const logs = await loadScanChangeLogs(); logs.unshift(log); logs.splice(15); const raw = JSON.stringify(logs); try { await persistentWrite(SCAN_CHANGES_KEY, raw); } catch (_) {} })();
+    return log;
+  }
+  async function openScanChangesDialog() {
+    const logs = await loadScanChangeLogs();
+    const old = panel.querySelector('#scan-changes-overlay'); if (old) old.remove();
+    const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop'; overlay.id = 'scan-changes-overlay';
+    const sec = (title, list, color) => list && list.length ? `<details style="margin-top:4px"><summary style="cursor:pointer;color:${color}">${title} ${list.length}</summary><div style="display:grid;gap:3px;margin:5px 0 0 10px">${list.slice(0, 300).map(x => `<a href="/chat?roleId=${encodeURIComponent(x.id)}" target="_blank" rel="noopener" style="color:#d9d3ff;font-size:12px;overflow-wrap:anywhere">${escapeHtml(x.name || `角色 ${x.id}`)}</a>`).join('')}${list.length > 300 ? `<small style="color:var(--dim)">……还有 ${list.length - 300} 张</small>` : ''}</div></details>` : '';
+    overlay.innerHTML = `<section class="wardrobe-detail" style="max-width:380px;width:100%;max-height:min(86vh,640px);display:flex;flex-direction:column;gap:8px;overflow:hidden">
+      <div class="mc-dhead"><span></span><b class="mc-dt">📋 扫描变化记录</b><button type="button" data-close>×</button></div>
+      <div style="flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;gap:8px;align-content:start;font-size:12px">
+        ${logs.length ? logs.map(l => `<div style="border:1px solid var(--border);border-radius:9px;padding:8px"><div style="font-weight:700">${new Date(l.at).toLocaleString()}</div><div style="color:var(--dim);margin:2px 0">${escapeHtml(l.summary)}</div>${sec('🆕 新增', l.added, '#8ee6a8')}${sec('👻 消失（列表里没有了）', l.removed, '#ffb3bd')}${sec('💀 新失效', l.died, '#ff9aa8')}${sec('♻️ 恢复正常', l.revived, '#9fd8ff')}${sec('⭐ 新收藏', l.favAdded, '#f5c542')}${sec('☆ 取消收藏', l.favRemoved, '#c9c0ff')}</div>`).join('') : '<div style="color:var(--dim)">还没有记录。下次扫描完成后，会把这次和上次的不同列在这里（最多保留 15 次）。</div>'}
+      </div>
+      ${logs.length ? '<button type="button" data-clear-logs>清空记录</button>' : ''}
+    </section>`;
+    panel.appendChild(overlay);
+    overlay.querySelector('[data-close]').onclick = () => overlay.remove();
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+    const clr = overlay.querySelector('[data-clear-logs]'); if (clr) clr.onclick = async () => { if (!confirm('清空所有扫描变化记录？')) return; scanChangeLogs = []; await persistentWrite(SCAN_CHANGES_KEY, '[]'); overlay.remove(); };
+  }
+
+  // ================= 4.3.8：检测「仅链接」的卡 =================
+  // 4.3.8：仅链接检测结果另外单独存一份，不跟着扫描缓存走；扫描缓存被重写、刷新页面后也不会变回「?」。
+  const LINK_ONLY_KEY = () => 'mufycard_link_only_v1'; // 「仅链接」是卡本身的属性，和账号无关
+  let linkOnlyMap = null;
+  async function loadLinkOnlyMap() { if (linkOnlyMap) return linkOnlyMap; try { linkOnlyMap = JSON.parse(await persistentReadAsync(LINK_ONLY_KEY(), '{}') || '{}') || {}; } catch (_) { linkOnlyMap = {}; } return linkOnlyMap; }
+  function saveLinkOnlyMap() { if (!linkOnlyMap) return; void persistentWrite(LINK_ONLY_KEY(), JSON.stringify(linkOnlyMap)); }
+  function mergeLinkOnly(roles) { if (!linkOnlyMap) return; for (const r of roles) { const v = linkOnlyMap[String(r.id)]; if (v && typeof r.linkOnly !== 'boolean') { r.linkOnly = v[0] === 1; r.linkOnlyAt = v[1]; } } }
+  void loadLinkOnlyMap().then(() => { try { mergeLinkOnly(scannedRoles); updateReport(); } catch (_) {} });
+  let linkOnlyRunning = false, linkOnlyStop = false, linkOnlyNsfwOk = true; // 先连同 R18 公开卡一起读，网站不接受时改为不含 R18
+  function updateLinkOnlyStatus(text) {
+    const el = panel?.querySelector('#link-only-status'); if (!el) return;
+    if (text) { el.textContent = text; return; }
+    const live = scannedRoles.filter(r => !roleIsDeleted(r)); const checked = live.filter(r => typeof r.linkOnly === 'boolean');
+    const last = Math.max(0, ...checked.map(r => Number(r.linkOnlyAt) || 0));
+    el.textContent = !live.length ? '请先扫描角色卡。' : !checked.length ? '还没检测过，点「检测仅链接」开始。' : `上次检测：${new Date(last).toLocaleString()}；已检测 ${checked.length}/${live.length} 张，仅链接 ${live.filter(r => r.linkOnly === true).length} 张。新扫到的卡需要再检测一次。`;
+  }
+  async function fetchAuthorPublicIds(authorId, collect) {
+    const ids = new Set(); let sawRows = 0, sawOwner = 0; let nsfw = linkOnlyNsfwOk;
+    for (let pageNum = 1; pageNum <= 60; pageNum++) {
+      let response;
+      for (let attempt = 0; ; attempt++) {
+        try { response = await apiRequest('/api/characters/query', 'POST', { pageNum, pageSize: 30, creatorId: String(authorId), authorId: String(authorId), sortBy: 'latest', genderText: '全性别', tags: [], search: '', showNsfw: nsfw }); break; }
+        catch (e) { const kind = classifyDetailError(String(e?.message || e)); if (nsfw && kind !== 'ratelimit' && !/超时/.test(String(e?.message || ''))) { nsfw = false; linkOnlyNsfwOk = false; continue; } if (attempt >= 4) throw e; await sleep(kind === 'ratelimit' ? 3000 * (attempt + 1) : 1000); }
+      }
+      const rows = Array.isArray(response?.data) ? response.data : (Array.isArray(response?.data?.list) ? response.data.list : (Array.isArray(response?.list) ? response.list : []));
+      if (!rows.length) break;
+      for (const item of rows) { sawRows++; const owner = String(item.creatorId ?? item.authorId ?? ''); if (owner !== String(authorId)) continue; sawOwner++; const id = String(item.characterId ?? item.id ?? ''); if (id) { ids.add(id); if (collect) collect(id, item); } }
+      // 网站没按作者筛选（返回的都是别人的卡）：这个方法不可靠，立刻停下，不乱标。
+      if (sawRows >= 10 && !sawOwner) throw new Error('网站没有按作者返回公开卡，无法判断');
+      const total = Number(response?.total || response?.data?.total || 0), hasNext = Boolean(response?.hasNext ?? response?.data?.hasNext ?? (rows.length >= 30 && (!total || ids.size < total)));
+      if (!hasNext || rows.length < 30) break;
+      await sleep(200);
+    }
+    return ids;
+  }
+  async function runLinkOnlyCheck() {
+    if (linkOnlyRunning) return; if (scanRunning) { showToast('正在扫描，等扫描结束再检测。', 'err'); return; }
+    const live = scannedRoles.filter(r => !roleIsDeleted(r));
+    if (!live.length) { showToast('请先扫描角色卡。', 'err'); return; }
+    await loadLinkOnlyMap();
+    const byAuthor = new Map(); let noAuthor = 0;
+    for (const r of live) { const a = String(r.authorId || '').trim(); if (!a) { noAuthor++; continue; } if (!byAuthor.has(a)) byAuthor.set(a, []); byAuthor.get(a).push(r); }
+    const publicSeen = new Set((trendCache?.items || []).map(x => String(x.characterId ?? x.id ?? '')));
+    const queue = [...byAuthor.entries()]; const total = queue.length; let done = 0, failed = 0, linkOnlyN = 0; const btn = panel.querySelector('#btn-link-only'), stop = panel.querySelector('#btn-link-only-stop');
+    linkOnlyRunning = true; linkOnlyStop = false; btn.disabled = true; stop.style.display = '';
+    let fatal = '';
+    const worker = async () => {
+      while (queue.length && !linkOnlyStop && !fatal) {
+        const [authorId, roles] = queue.shift();
+        try {
+          const ids = await fetchAuthorPublicIds(authorId); const now = Date.now();
+          for (const r of roles) { r.linkOnly = !(ids.has(String(r.id)) || publicSeen.has(String(r.id))); r.linkOnlyAt = now; if (r.linkOnly) linkOnlyN++; if (linkOnlyMap) linkOnlyMap[String(r.id)] = [r.linkOnly ? 1 : 0, now]; }
+        } catch (e) { failed++; if (/没有按作者返回/.test(String(e?.message || ''))) fatal = e.message; }
+        done++; updateLinkOnlyStatus(`正在检测：作者 ${done}/${total}，已发现仅链接 ${linkOnlyN} 张${failed ? `，${failed} 位作者读取失败` : ''}…`);
+        if (done % 10 === 0) { saveScanCacheSoon(); updateReport(); }
+        await sleep(150);
+      }
+    };
+    try { await Promise.all([worker(), worker()]); }
+    finally {
+      linkOnlyRunning = false; btn.disabled = false; stop.style.display = 'none';
+      saveScanCacheSoon(); saveLinkOnlyMap(); updateReport(); if (activeTab === 'roles') renderFilteredRoles();
+      const msg = fatal ? `检测停止：${fatal}。请发诊断给作者。` : `${linkOnlyStop ? '已停止。' : '检测完成。'}核对了 ${done}/${total} 位作者，仅链接 ${linkOnlyN} 张${failed ? `；${failed} 位作者读取失败（可以再点一次检测）` : ''}${noAuthor ? `；${noAuthor} 张卡没有作者 ID，没法检测` : ''}。`;
+      updateLinkOnlyStatus(msg); showToast(msg, fatal || failed ? 'err' : 'ok');
+    }
+  }
+  // ================= 4.3.9：收藏作者的新卡 =================
+  // 读你收藏过的卡的作者的公开卡，列出你还没收藏、也没聊过的；上次看过之后才出现的标 🆕。可勾选后一键收藏。
+  const AUTHOR_SEEN_KEY = 'mufycard_author_cards_seen_v1';
+  async function openAuthorNewCardsDialog() {
+    const old = panel.querySelector('#author-new-overlay'); if (old) old.remove();
+    const favRoles = scannedRoles.filter(r => r.isFav && !roleIsDeleted(r) && r.authorId);
+    const authorIndex = buildAuthorIndex(favRoles);
+    const authors = [...authorIndex.values()].filter(a => a.id).sort((a, b) => b.count - a.count);
+    const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop'; overlay.id = 'author-new-overlay';
+    overlay.innerHTML = `<section class="wardrobe-detail" style="max-width:380px;width:100%;height:min(86vh,640px);display:flex;flex-direction:column;gap:8px;overflow:hidden">
+      <div class="mc-dhead"><button aria-label="返回" type="button" data-an-back><svg width="16" height="16" viewBox="0 0 16 16" style="display:block"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><b class="mc-dt">🆕 收藏作者的新卡</b><button type="button" data-an-back>×</button></div>
+      <div style="font-size:11px;color:var(--dim)">从你收藏过的 ${authors.length} 位作者的公开卡里，找出你还没收藏、也没聊过的卡。</div>
+      <div style="display:flex;gap:6px;align-items:center"><button type="button" data-an-run style="flex:1">${authors.length ? '开始查找' : '没有可查的作者（请先扫描角色卡）'}</button><button type="button" data-an-stop style="display:none">停止</button></div>
+      <div data-an-status style="font-size:12px;color:#d6d0f0"></div>
+      <div data-an-list style="flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;gap:6px;align-content:start"></div>
+      <div data-an-actions style="display:none;gap:6px;border-top:1px solid var(--border);padding-top:8px"><div style="display:flex;gap:6px"><button type="button" data-an-pick-new>勾选 🆕</button><button type="button" data-an-pick-all>全选</button><button type="button" data-an-pick-none>全不选</button></div><button type="button" data-an-fav style="font-weight:700">⭐ 收藏选中的 0 张</button></div>
+    </section>`;
+    panel.appendChild(overlay);
+    const q = x => overlay.querySelector(x);
+    let stop = false, running = false; const found = new Map(); // id -> {id,name,author,authorLabel,isNew,checked}
+    overlay.querySelectorAll('[data-an-back]').forEach(b => b.onclick = () => { stop = true; overlay.remove(); });
+    if (!authors.length) q('[data-an-run]').disabled = true;
+    const known = new Set(scannedRoles.map(r => String(r.id)));
+    let seen = new Set(); try { seen = new Set(JSON.parse(await persistentReadAsync(AUTHOR_SEEN_KEY, '[]') || '[]')); } catch (_) {}
+    const firstTime = !seen.size;
+    const countSel = () => { const n = [...found.values()].filter(x => x.checked && !x.faved).length; q('[data-an-fav]').textContent = `⭐ 收藏选中的 ${n} 张`; q('[data-an-fav]').disabled = !n || running; };
+    const render = () => {
+      const list = [...found.values()].sort((a, b) => (b.isNew - a.isNew) || a.authorLabel.localeCompare(b.authorLabel, 'zh'));
+      q('[data-an-list]').innerHTML = list.length ? list.map(x => `<label style="display:flex;gap:8px;align-items:center;padding:7px;border:1px solid #484454;border-radius:8px"><input type="checkbox" data-an-c="${escapeHtml(x.id)}" ${x.checked ? 'checked' : ''} ${x.faved ? 'disabled' : ''} style="width:20px;height:20px;flex:none"><span style="flex:1;min-width:0;overflow-wrap:anywhere">${x.isNew ? '🆕 ' : ''}<b>${escapeHtml(x.name || `角色 ${x.id}`)}</b><small style="color:var(--dim)"> · ${escapeHtml(x.authorLabel)}</small><br><a href="/chat?roleId=${encodeURIComponent(x.id)}" target="_blank" rel="noopener" style="font-size:11px;color:#a99cf5">打开 ↗</a></span>${x.faved ? '<span style="font-size:11px;color:#f5c542">★ 已收藏</span>' : ''}</label>`).join('') : '';
+      q('[data-an-actions]').style.display = list.length ? 'grid' : 'none'; countSel();
+    };
+    q('[data-an-list]').addEventListener('change', e => { const c = e.target.closest('[data-an-c]'); if (!c) return; const x = found.get(c.dataset.anC); if (x) x.checked = c.checked; countSel(); });
+    const setAll = fn => { for (const x of found.values()) if (!x.faved) x.checked = fn(x); render(); };
+    q('[data-an-pick-new]').onclick = () => setAll(x => x.isNew); q('[data-an-pick-all]').onclick = () => setAll(() => true); q('[data-an-pick-none]').onclick = () => setAll(() => false);
+    q('[data-an-stop]').onclick = () => { stop = true; };
+    q('[data-an-run]').onclick = async () => {
+      if (running) return; running = true; stop = false; found.clear(); q('[data-an-run]').disabled = true; q('[data-an-stop]').style.display = '';
+      const queue = authors.slice(); let done = 0, failed = 0; const allPublic = new Set();
+      const worker = async () => {
+        while (queue.length && !stop) {
+          const a = queue.shift();
+          try { await fetchAuthorPublicIds(a.id, (id, item) => { allPublic.add(id); if (known.has(id) || found.has(id)) return; found.set(id, { id, name: String(item.name || item.characterName || ''), authorLabel: a.label, isNew: !firstTime && !seen.has(id), checked: false, faved: false }); }); }
+          catch (e) { failed++; if (/没有按作者返回/.test(String(e?.message || ''))) { stop = true; q('[data-an-status]').textContent = '网站没有按作者返回公开卡，暂时用不了，请发诊断给作者。'; } }
+          done++; if (!stop) q('[data-an-status]').textContent = `正在查找：作者 ${done}/${authors.length}，找到 ${found.size} 张没收藏也没聊过的卡…`;
+          if (done % 5 === 0) render();
+          await sleep(150);
+        }
+      };
+      await Promise.all([worker(), worker()]);
+      running = false; q('[data-an-run]').disabled = false; q('[data-an-run]').textContent = '重新查找'; q('[data-an-stop]').style.display = 'none';
+      if (!overlay.isConnected) return;
+      const newN = [...found.values()].filter(x => x.isNew).length;
+      if (!/暂时用不了/.test(q('[data-an-status]').textContent)) q('[data-an-status]').textContent = `${stop ? '已停止。' : '查找完成。'}查了 ${done}/${authors.length} 位作者，有 ${found.size} 张你还没收藏也没聊过${firstTime ? '（这是第一次查找，下次起会把新出现的标 🆕）' : `，其中 🆕 ${newN} 张是上次查找之后才出现的`}${failed ? `；${failed} 位作者读取失败` : ''}。`;
+      if (!stop && done === authors.length) { for (const id of allPublic) seen.add(id); const arr = [...seen].slice(-20000); try { await persistentWrite(AUTHOR_SEEN_KEY, JSON.stringify(arr)); } catch (_) {} }
+      render();
+    };
+    q('[data-an-fav]').onclick = async () => {
+      const picked = [...found.values()].filter(x => x.checked && !x.faved); if (!picked.length || running) return;
+      running = true; countSel(); let ok = 0, bad = 0;
+      for (const x of picked) {
+        if (!overlay.isConnected) break;
+        try { await apiRequest('/api/characters/follow', 'POST', { characterId: x.id, isFavorite: true }); x.faved = true; x.checked = false; ok++; } catch (_) { bad++; }
+        q('[data-an-status]').textContent = `正在收藏 ${ok + bad}/${picked.length}…`; await sleep(150);
+      }
+      running = false; if (!overlay.isConnected) return; render();
+      q('[data-an-status]').textContent = `已收藏 ${ok} 张${bad ? `，失败 ${bad} 张（还勾着，可以再点一次）` : ''}。回到角色卡页点「更新当前状态」就能看到。`;
+      showToast(`已收藏 ${ok} 张${bad ? `，失败 ${bad} 张` : ''}`, bad ? 'err' : 'ok');
+    };
+  }
   function renderFilteredRoles() {
     if (!listContainer) return;
     if (activeRoleFilter === 'trending') { renderTrendInline(); return; }
     listContainer.classList.remove('archive-list');
     if (activeRoleFilter === 'authors') { renderAuthorsList(); return; }
     const filtered = getFilteredRoleTargets();
+    const keepScroll = listContainer.scrollTop;
     listContainer.innerHTML = '';
     syncRoleActionVisibility();
     if (!scannedRoles.length) {
@@ -5764,9 +7091,51 @@
       listContainer.innerHTML = '<div style="text-align:center;color:#8e8e9e;padding:20px;font-size:12px;">没有找到匹配的角色</div>';
       return;
     }
+    // 4.3.8：分批显示。卡多时一次画几百上千行会让手机卡住；先画 120 行，滑到底部再自动接着画。
+    const sig = activeRoleFilter + '|' + String(panel.querySelector('#role-search')?.value || '');
+    if (sig !== roleRenderSig) { roleRenderSig = sig; roleRenderLimit = ROLE_RENDER_STEP; }
+    const limit = Math.min(filtered.length, Math.max(ROLE_RENDER_STEP, roleRenderLimit));
     const frag = document.createDocumentFragment();
-    filtered.forEach(role => frag.appendChild(renderRoleRow(role)));
+    for (let i = 0; i < limit; i++) frag.appendChild(renderRoleRow(filtered[i]));
     listContainer.appendChild(frag);
+    if (limit < filtered.length) {
+      const more = document.createElement('button');
+      more.type = 'button'; more.className = 'role-more-btn';
+      more.style.cssText = 'display:block;width:calc(100% - 16px);margin:8px;padding:10px;border-radius:9px;border:1px dashed var(--border);background:transparent;color:var(--dim);font-size:12px';
+      more.textContent = `继续显示（还有 ${filtered.length - limit} 张）`;
+      const loadMore = () => {
+        if (!more.isConnected) return; more.remove(); if (roleMoreObserver) { roleMoreObserver.disconnect(); roleMoreObserver = null; }
+        const next = Math.min(filtered.length, limit + ROLE_RENDER_STEP); roleRenderLimit = next;
+        const f2 = document.createDocumentFragment(); for (let i = limit; i < next; i++) f2.appendChild(renderRoleRow(filtered[i]));
+        listContainer.appendChild(f2);
+        if (next < filtered.length) renderFilteredRolesTail(filtered, next);
+      };
+      more.onclick = loadMore;
+      listContainer.appendChild(more);
+      if (roleMoreObserver) roleMoreObserver.disconnect();
+      try { roleMoreObserver = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) loadMore(); }, { root: null, rootMargin: '300px' }); roleMoreObserver.observe(more); } catch (_) { roleMoreObserver = null; }
+    }
+    if (keepScroll && sig === roleRenderSigPrev) listContainer.scrollTop = keepScroll;
+    roleRenderSigPrev = sig;
+  }
+  let roleRenderSigPrev = '';
+  const ROLE_RENDER_STEP = 120; let roleRenderLimit = ROLE_RENDER_STEP, roleRenderSig = '', roleMoreObserver = null;
+  // 接着画下一批（不清空已画好的行，滚动位置不跳）。
+  function renderFilteredRolesTail(filtered, from) {
+    const limit = Math.min(filtered.length, from);
+    const more = document.createElement('button');
+    more.type = 'button'; more.className = 'role-more-btn';
+    more.style.cssText = 'display:block;width:calc(100% - 16px);margin:8px;padding:10px;border-radius:9px;border:1px dashed var(--border);background:transparent;color:var(--dim);font-size:12px';
+    more.textContent = `继续显示（还有 ${filtered.length - limit} 张）`;
+    const loadMore = () => {
+      if (!more.isConnected) return; more.remove(); if (roleMoreObserver) { roleMoreObserver.disconnect(); roleMoreObserver = null; }
+      const next = Math.min(filtered.length, limit + ROLE_RENDER_STEP); roleRenderLimit = next;
+      const f2 = document.createDocumentFragment(); for (let i = limit; i < next; i++) f2.appendChild(renderRoleRow(filtered[i]));
+      listContainer.appendChild(f2);
+      if (next < filtered.length) renderFilteredRolesTail(filtered, next);
+    };
+    more.onclick = loadMore; listContainer.appendChild(more);
+    try { roleMoreObserver = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) loadMore(); }, { root: null, rootMargin: '300px' }); roleMoreObserver.observe(more); } catch (_) { roleMoreObserver = null; }
   }
 
   function extractAuthorProfileHref(profile){
@@ -5798,12 +7167,33 @@
     }
     return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'zh'));
   }
+  // 4.3.8 v11：网站不支持用数字 UID 查人，这里记下脚本见过的「数字 UID → 作者」，并支持用作者主页链接 / 卡片链接找作者。
+  const AUTHOR_UID_KEY='mufycard_author_uid_index_v1';
+  let authorUidIndex={};try{authorUidIndex=JSON.parse(W.localStorage.getItem(AUTHOR_UID_KEY)||'{}')||{};}catch(_){authorUidIndex={};}
+  let authorUidSaveTimer=0;
+  function rememberAuthorUid(profile,fallbackId){
+    try{const p=profile&&typeof profile==='object'?profile:null;if(!p)return;const uid=String(p.uid??p.userUid??p.shortId??p.number??'').trim();const id=String(p.userId??p.user_id??p.id??fallbackId??'').trim();
+      if(!/^\d+$/.test(uid)||!id)return;const name=String(p.nickname??p.nickName??p.username??p.name??'').trim();
+      if(authorUidIndex[uid]&&authorUidIndex[uid].id===id&&authorUidIndex[uid].name===name)return;
+      authorUidIndex[uid]={id,name};clearTimeout(authorUidSaveTimer);authorUidSaveTimer=setTimeout(()=>{try{W.localStorage.setItem(AUTHOR_UID_KEY,JSON.stringify(authorUidIndex));}catch(_){}},800);
+    }catch(_){}
+  }
+  function findAuthorInDetail(root){
+    const idKeys=['authorId','creatorId','userId','ownerId','author_id','creator_id','user_id'];const nameKeys=['authorName','creatorName','authorNickname','creatorNickname','nickname','nickName','username'];
+    const q=[root],seen=new Set();let id='',name='';
+    while(q.length){const o=q.shift();if(!o||typeof o!=='object'||seen.has(o))continue;seen.add(o);
+      if(!id)for(const k of idKeys){const v=o[k];if((typeof v==='string'&&v.trim())||typeof v==='number'){id=String(v).trim();break;}}
+      if(!name)for(const k of nameKeys){const v=o[k];if(typeof v==='string'&&v.trim()){name=v.trim();break;}}
+      for(const k of ['data','character','role','author','creator','user','owner'])if(o[k]&&typeof o[k]==='object')q.push(o[k]);
+      if(id&&name)break;}
+    return {id,name};
+  }
   function renderAuthorsList(){
     if(!listContainer)return;
     listContainer.classList.remove('archive-list');
     const q=String(panel.querySelector('#role-search')?.value||'').trim().toLowerCase();
     const groups=getAuthorGroups().filter(g=>!q||g.name.toLowerCase().includes(q));
-    listContainer.innerHTML=`<div class="author-global-search" style="padding:8px 4px 10px;border-bottom:1px solid var(--border);margin-bottom:6px"><input id="author-global-search-input" type="search" placeholder="全站搜索作者名称或 ID…" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:7px;background:var(--input-bg,#17171d);color:var(--fg)"><div id="author-global-search-results" style="display:none;margin-top:6px"></div><small style="display:block;color:var(--dim);font-size:10px;margin-top:5px">UUID / 数字 UID 查询作者资料；昵称可匹配已扫描作者</small></div><div id="author-scanned-list"></div>`;
+    listContainer.innerHTML=`<div class="author-global-search" style="padding:8px 4px 10px;border-bottom:1px solid var(--border);margin-bottom:6px"><input id="author-global-search-input" type="search" placeholder="作者名 / 作者主页链接 / 卡片链接 / UID" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:7px;background:var(--input-bg,#17171d);color:var(--fg)"><div id="author-global-search-results" style="display:none;margin-top:6px"></div><small style="display:block;color:var(--dim);font-size:10px;margin-top:5px">粘贴作者主页链接或 TA 任意一张卡的链接，就能找到没扫描过的作者；名字和数字 UID 只能匹配脚本见过的作者</small></div><div id="author-scanned-list"></div>`;
     const scanned=listContainer.querySelector('#author-scanned-list');
     if(!groups.length)scanned.innerHTML='<div style="text-align:center;color:var(--dim);padding:20px;font-size:12px">没有扫描到可识别的作者</div>';
     else {const frag=document.createDocumentFragment();for(const g of groups){const row=document.createElement('div');row.className='author-scan-row';const profileUrl=g.url||'';row.innerHTML=`<span class="author-scan-name">${escapeHtml(g.name)} <small style="color:var(--dim);font-weight:400">${g.roles.length} 张已扫描角色卡</small></span>${g.id?`<button type="button" class="author-homepage-link" data-author-homepage="${escapeHtml(g.id)}" data-author-href="${escapeHtml(profileUrl)}">作者主页 ↗</button>`:'<span style="font-size:10px;color:var(--dim)">暂无主页链接</span>'}<button type="button" data-scan-author="${escapeHtml(g.id)}" data-author-name="${escapeHtml(g.name)}" ${g.id?'':'disabled'}>扫描</button>`;frag.appendChild(row);}scanned.appendChild(frag);}
@@ -5823,30 +7213,34 @@
     input.addEventListener('input',()=>{clearTimeout(timer);const term=input.value.trim();const current=++seq;if(!term){results.style.display='none';results.innerHTML='';return;}timer=setTimeout(async()=>{
       results.style.display='block';results.innerHTML='<div style="padding:10px;color:var(--dim);font-size:11px">正在查询作者资料…</div>';
       try{
-        let arr=[];
-        const isUuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(term);
-        const isNumericUid=/^\d+$/.test(term);
-        if(isUuid||isNumericUid){
-          // 已确认的站点资料接口以 userId 为查询参数。数字 UID 先尝试 uid 参数，
-          // 再回退到 userId，避免把数字 UID 误当成本地昵称进行匹配。
-          const candidates=isUuid?[`/api/users/profiles?userId=${encodeURIComponent(term)}`]:[
-            `/api/users/profiles?uid=${encodeURIComponent(term)}`,
-            `/api/users/profiles?userId=${encodeURIComponent(term)}`
-          ];
-          let lastError=null;
-          for(const path of candidates){
-            try{const data=await apiRequest(path);const profile=unwrapProfile(data);if(profile&&(profile.userId||profile.user_id||profile.authorId||profile.id)){arr=[profile];break;}}
-            catch(err){lastError=err;}
+        let arr=[];let note='';
+        const uuidRe=/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
+        const fetchProfile=async userId=>{const data=await apiRequest(`/api/users/profiles?userId=${encodeURIComponent(userId)}`);const profile=unwrapProfile(data);if(profile){rememberAuthorUid(profile,userId);if(!profile.userId&&!profile.user_id)profile.userId=userId;}return profile;};
+        const roleIdMatch=term.match(/(?:roleId|characterId)=(\d{3,})/i);
+        const uuidMatch=term.match(uuidRe);
+        const isNumeric=/^\d+$/.test(term);
+        if(uuidMatch){
+          // 作者 userId，或作者主页链接（/profile/role?id=…）
+          const prof=await fetchProfile(uuidMatch[0]);if(prof)arr=[prof];
+        }else if(roleIdMatch||isNumeric){
+          const num=roleIdMatch?roleIdMatch[1]:term;
+          // 1) 脚本见过的数字 UID
+          if(!roleIdMatch&&authorUidIndex[num]){const hit=authorUidIndex[num];try{const prof=await fetchProfile(hit.id);arr=[prof||{userId:hit.id,nickname:hit.name}];}catch(_){arr=[{userId:hit.id,nickname:hit.name}];}note=`UID ${num}`;}
+          // 2) 当作卡片 ID：读这张卡，找到它的作者
+          if(!arr.length){
+            try{const detail=await apiRequest(`/api/characters/get?id=${encodeURIComponent(num)}`,'GET',null,{timeoutMs:15000});const au=findAuthorInDetail(detail);
+              if(au.id){let prof=null;try{prof=await fetchProfile(au.id);}catch(_){}arr=[prof||{userId:au.id,nickname:au.name}];const cname=String(detail?.data?.name||detail?.name||'');note=`卡片「${cname||num}」的作者`;}
+            }catch(_){}
           }
-          if(!arr.length&&lastError)throw lastError;
         }else{
-          // 不把本地匹配伪装成全站昵称搜索；网站昵称搜索接口尚未从现有资料中得到确认。
           arr=getAuthorGroups().filter(g=>g.name.toLocaleLowerCase().includes(term.toLocaleLowerCase())).map(g=>({userId:g.id,nickname:g.name,name:g.name}));
         }
         if(current!==seq)return;
         showAuthorResults(arr);
-        if(!arr.length&&!isUuid&&!isNumericUid){
-          results.insertAdjacentHTML('beforeend','<div style="padding:0 10px 10px;color:var(--dim);font-size:10px">此结果仅包含已扫描作者；未扫描作者的昵称全站查询接口尚未确认。</div>');
+        if(arr.length&&note)results.insertAdjacentHTML('afterbegin',`<div style="padding:4px 2px 6px;color:var(--dim);font-size:10px">${escapeHtml(note)}</div>`);
+        if(!arr.length){
+          const tip=isNumeric?'网站本身不能用数字 UID 查人，这个 UID 脚本还没见过。可以粘贴作者主页链接，或 TA 任意一张卡的链接（roleId=…）。':(uuidMatch||roleIdMatch)?'没查到这个作者。':'名字只能匹配已扫描过的作者；没扫描过的，请粘贴作者主页链接或 TA 的卡片链接。';
+          results.insertAdjacentHTML('beforeend',`<div style="padding:0 10px 10px;color:var(--dim);font-size:10px;line-height:1.6">${tip}</div>`);
         }
       }catch(err){if(current!==seq)return;results.style.display='block';results.innerHTML=`<div style="padding:10px;color:var(--dim);font-size:11px">作者资料查询失败：${escapeHtml(err?.message||'接口未响应')}</div>`;}
     },350);});
@@ -5854,7 +7248,7 @@
   async function scanAuthorPublicCards(authorId,authorName){
     if(!authorId){showToast('缺少作者 ID，暂时无法扫描该作者主页。','err');return;}
     const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
-    overlay.innerHTML=`<section class="wardrobe-detail author-organizer-box" style="display:flex;flex-direction:column;min-height:0;height:min(560px,86vh);max-height:90%;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>${escapeHtml(authorName||'作者')} · 公开角色卡</strong><button type="button" data-close>×</button></div><div class="status" data-scan-status>正在扫描作者公开角色卡…</div><div data-public-list class="author-organizer-list" style="max-height:none"></div><div class="detail-actions"><button type="button" data-select-all>全选/取消全选</button><button type="button" data-fav-selected disabled>收藏所选（0）</button></div></section>`;
+    overlay.innerHTML=`<section class="wardrobe-detail author-organizer-box" style="display:flex;flex-direction:column;min-height:0;height:min(560px,86vh);max-height:90%;overflow:hidden"><div class="mc-dhead"><span></span><b class="mc-dt">${escapeHtml(authorName||'作者')} · 公开角色卡</b><button type="button" data-close>×</button></div><div class="status" data-scan-status>正在扫描作者公开角色卡…</div><div data-public-list class="author-organizer-list" style="max-height:none"></div><div class="detail-actions"><button type="button" data-select-all>全选/取消全选</button><button type="button" data-fav-selected disabled>收藏所选（0）</button></div></section>`;
     panel.appendChild(overlay);const close=()=>overlay.remove();overlay.querySelector('[data-close]').onclick=close;overlay.addEventListener('click',e=>{if(e.target===overlay)close();});
     const status=overlay.querySelector('[data-scan-status]'),list=overlay.querySelector('[data-public-list]'),favBtn=overlay.querySelector('[data-fav-selected]');
     let found=[];
@@ -5980,7 +7374,7 @@
   try { customGreetingText = String(W.localStorage.getItem(CUSTOM_GREETING_KEY) || ''); } catch (_) {}
   async function openCustomGreetingDialog() {
     const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop';
-    overlay.innerHTML = `<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>自定义打招呼内容</strong><button type="button" data-close>×</button></div><label>发送文本<textarea id="custom-greeting-text" maxlength="2000" placeholder="输入要发送给已选角色的内容…">${escapeHtml(customGreetingText)}</textarea></label><div style="font-size:10px;color:var(--dim);margin:-4px 0 8px">只会发送给当前「收藏未聊」列表中已勾选的角色。</div><div class="detail-actions"><button type="button" data-send>保存并发送</button><button type="button" data-cancel>取消</button></div></section>`;
+    overlay.innerHTML = `<section class="wardrobe-detail"><div class="mc-dhead"><span></span><b class="mc-dt">自定义打招呼内容</b><button type="button" data-close>×</button></div><label>发送文本<textarea id="custom-greeting-text" maxlength="2000" placeholder="输入要发送给已选角色的内容…">${escapeHtml(customGreetingText)}</textarea></label><div style="font-size:10px;color:var(--dim);margin:-4px 0 8px">只会发送给当前「收藏未聊」列表中已勾选的角色。</div><div class="detail-actions"><button type="button" data-send>保存并发送</button><button type="button" data-cancel>取消</button></div></section>`;
     panel.appendChild(overlay);
     const close = () => overlay.remove();
     overlay.querySelector('[data-close]').onclick = close;
@@ -6109,6 +7503,7 @@
     set('count-total', roles.length);
     set('count-fav', roles.filter(r => r.isFav && !roleIsDeleted(r)).length);
     set('count-unfav', roles.filter(r => !r.isFav && !roleIsDeleted(r) && roleHasChatHistory(r)).length);
+    for (const r of roles) markDelistedByName(r);
     set('count-deleted', roles.filter(roleIsDeleted).length);
     const unknownN = roles.filter(r => !roleIsDeleted(r) && (!r.linkStatus || r.linkStatus === 'unknown')).length;
     set('count-unknown', unknownN);
@@ -6116,6 +7511,8 @@
     set('count-authors', new Set(roles.filter(r => !roleIsDeleted(r)).map(r => String(r.authorName || '').trim()).filter(n => n && n !== '未知作者')).size);
     set('count-fav-unchatted', roles.filter(r => r.isFav && !roleIsDeleted(r) && !roleHasChatHistory(r)).length);
     set('count-fav-chatted', roles.filter(r => r.isFav && !roleIsDeleted(r) && roleHasChatHistory(r)).length);
+    mergeLinkOnly(roles);
+    { const live = roles.filter(r => !roleIsDeleted(r)); set('count-link-only', live.some(r => typeof r.linkOnly === 'boolean') ? live.filter(r => r.linkOnly === true).length : '?'); }
     set('count-trending', Array.isArray(trendCache?.items) ? trendCache.items.length : 0);
     panel?.querySelectorAll('[data-role-filter]').forEach(node => node.classList.toggle('filter-active', node.dataset.roleFilter === activeRoleFilter));
     updateChatHiButtonLabel();
@@ -6269,7 +7666,7 @@
     const targets = scannedRoles.filter(r => selectedRoleIds.has(String(r.id)) && !roleIsDeleted(r));
     if (!targets.length) { showToast('请先勾选要加入收藏夹的有效角色卡。', 'err'); return; }
     const overlay = document.createElement('div'); overlay.className = 'wardrobe-detail-backdrop';
-    overlay.innerHTML = `<section class="wardrobe-detail"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>加入收藏夹</strong><button type="button" data-close>×</button></div><div style="font-size:11px;color:var(--dim)">已选择 ${targets.length} 张有效角色卡。失效/已删除角色不会加入。</div><label>选择已有收藏夹<input id="target-folder-search" type="search" placeholder="搜索收藏夹名称…" autocomplete="off" style="margin-bottom:6px"><select id="target-folder-select"><option value="">正在读取收藏夹…</option></select></label><label>或新建收藏夹（填写名称）<input id="target-folder-name" type="text" maxlength="60" placeholder="例如：喜欢的作者 / 待体验角色"></label><div class="detail-actions"><button type="button" data-submit>确认加入</button><button type="button" data-cancel>取消</button></div></section>`;
+    overlay.innerHTML = `<section class="wardrobe-detail"><div class="mc-dhead"><span></span><b class="mc-dt">加入收藏夹</b><button type="button" data-close>×</button></div><div style="font-size:11px;color:var(--dim)">已选择 ${targets.length} 张有效角色卡。失效/已删除角色不会加入。</div><label>选择已有收藏夹<input id="target-folder-search" type="search" placeholder="搜索收藏夹名称…" autocomplete="off" style="margin-bottom:6px"><select id="target-folder-select"><option value="">正在读取收藏夹…</option></select></label><label>或新建收藏夹（填写名称）<input id="target-folder-name" type="text" maxlength="60" placeholder="例如：喜欢的作者 / 待体验角色"></label><div class="detail-actions"><button type="button" data-submit>确认加入</button><button type="button" data-cancel>取消</button></div></section>`;
     panel.appendChild(overlay);
     const close = () => overlay.remove();
     overlay.querySelector('[data-close]').onclick = close; overlay.querySelector('[data-cancel]').onclick = close;
@@ -6306,12 +7703,12 @@
   }
 
   async function openAuthorFolderOrganizer() {
-    const authors=[...new Set(scannedRoles.filter(r=>r.isFav&&!roleIsDeleted(r)).map(normalizedAuthor).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
+    const authorIndex=buildAuthorIndex(scannedRoles.filter(r=>r.isFav&&!roleIsDeleted(r)));
+    const authors=[...authorIndex.values()].sort((a,b)=>a.label.localeCompare(b.label,'zh'));
     const tags=[...new Set(scannedRoles.filter(r=>!roleIsDeleted(r)).flatMap(r=>Array.isArray(r.tags)?r.tags:[]).map(x=>String(x).trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
     if(!authors.length&&!tags.length){showToast('请先扫描角色及其作者/标签信息。','err');return;}
-    const counts=new Map();for(const r of scannedRoles.filter(r=>r.isFav&&!roleIsDeleted(r))){const a=normalizedAuthor(r);if(a)counts.set(a,(counts.get(a)||0)+1);}
     const overlay=document.createElement('div');overlay.className='wardrobe-detail-backdrop';
-    overlay.innerHTML=`<section class="wardrobe-detail author-organizer-box" style="height:min(76vh,560px);overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>自动收藏</strong><button type="button" data-close>×</button></div><div style="display:flex;gap:6px;margin:10px 0"><button type="button" data-mode="author" class="active">按作者收藏</button><button type="button" data-mode="tag">按标签收藏</button></div><div id="auto-author-pane" style="display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden"><input id="author-folder-search" type="search" placeholder="搜索作者名称…" style="flex:0 0 auto;width:100%;box-sizing:border-box;margin:0 0 8px;padding:8px;border:1px solid var(--border);border-radius:7px;background:#15151b;color:var(--fg)"><div style="display:flex;gap:6px;margin-bottom:6px"><button type="button" data-author-all>全选/取消全选</button></div><div id="author-folder-checks" class="author-organizer-list" style="min-height:120px;flex:1 1 auto;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;-webkit-overflow-scrolling:touch">${authors.map(a=>`<label class="author-organizer-row"><input type="checkbox" value="${escapeHtml(a)}" checked><span class="author-name">${escapeHtml(a)}</span><small class="author-count">${counts.get(a)||0} 张</small></label>`).join('')}</div><div class="detail-actions"><button type="button" data-run-author>整理所选作者</button></div></div><div id="auto-tag-pane" style="display:none;min-height:0;flex:1 1 auto;flex-direction:column;overflow:hidden"><div id="tag-pick-step" style="display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden"><input id="tag-folder-search" type="search" placeholder="搜索标签…" style="width:100%;margin:0 0 8px;padding:8px;border:1px solid var(--border);border-radius:7px;background:#15151b;color:var(--fg)"><div id="tag-folder-checks" class="author-organizer-list" style="min-height:120px;flex:1 1 auto;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;-webkit-overflow-scrolling:touch">${tags.map(t=>`<label class="author-organizer-row"><input type="checkbox" data-tag-value="${escapeHtml(t)}"><span class="author-name">${escapeHtml(t)}</span><small class="author-count">${scannedRoles.filter(r=>!roleIsDeleted(r)&&(r.tags||[]).includes(t)).length} 张</small></label>`).join('')}</div><div class="detail-actions"><button type="button" data-confirm-tags>确定</button></div></div><div id="tag-result-step" style="display:none;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden"><div style="display:flex;align-items:center;gap:8px;justify-content:space-between"><strong id="tag-result-title">匹配角色卡</strong><button type="button" data-back-tags>返回选择标签</button></div><div id="tag-role-results"></div><div class="detail-actions"><button type="button" data-run-tag>将所选角色加入新收藏夹</button></div></div></div><div class="detail-actions"><button type="button" data-cancel>关闭</button></div></section>`;
+    overlay.innerHTML=`<section class="wardrobe-detail author-organizer-box" style="height:min(76vh,560px);overflow:hidden"><div class="mc-dhead"><span></span><b class="mc-dt">自动收藏</b><button type="button" data-close>×</button></div><div style="display:flex;gap:6px;margin:10px 0"><button type="button" data-mode="author" class="active">按作者收藏</button><button type="button" data-mode="tag">按标签收藏</button></div><div id="auto-author-pane" style="display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden"><input id="author-folder-search" type="search" placeholder="搜索作者名称…" style="flex:0 0 auto;width:100%;box-sizing:border-box;margin:0 0 8px;padding:8px;border:1px solid var(--border);border-radius:7px;background:#15151b;color:var(--fg)"><div style="display:flex;gap:6px;margin-bottom:6px"><button type="button" data-author-all>全选/取消全选</button></div><div id="author-folder-checks" class="author-organizer-list" style="min-height:120px;flex:1 1 auto;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;-webkit-overflow-scrolling:touch">${authors.map(a=>`<label class="author-organizer-row" title="${escapeHtml(a.id?`作者 ID：${a.id}${a.names.size>1?`；用过的名字：${[...a.names.keys()].join('、')}`:''}`:'这个作者没有 ID，按名字区分')}"><input type="checkbox" value="${escapeHtml(a.key)}" checked><span class="author-name">${escapeHtml(a.label)}${a.names.size>1?' <small style="color:var(--dim)">(改过名)</small>':''}</span><small class="author-count">${a.count} 张</small></label>`).join('')}</div><div class="detail-actions"><button type="button" data-run-author>整理所选作者</button></div></div><div id="auto-tag-pane" style="display:none;min-height:0;flex:1 1 auto;flex-direction:column;overflow:hidden"><div id="tag-pick-step" style="display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden"><input id="tag-folder-search" type="search" placeholder="搜索标签…" style="width:100%;margin:0 0 8px;padding:8px;border:1px solid var(--border);border-radius:7px;background:#15151b;color:var(--fg)"><div id="tag-folder-checks" class="author-organizer-list" style="min-height:120px;flex:1 1 auto;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;-webkit-overflow-scrolling:touch">${tags.map(t=>`<label class="author-organizer-row"><input type="checkbox" data-tag-value="${escapeHtml(t)}"><span class="author-name">${escapeHtml(t)}</span><small class="author-count">${scannedRoles.filter(r=>!roleIsDeleted(r)&&(r.tags||[]).includes(t)).length} 张</small></label>`).join('')}</div><div class="detail-actions"><button type="button" data-confirm-tags>确定</button></div></div><div id="tag-result-step" style="display:none;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden"><div style="display:flex;align-items:center;gap:8px;justify-content:space-between"><strong id="tag-result-title">匹配角色卡</strong><button type="button" data-back-tags>返回选择标签</button></div><div id="tag-role-results"></div><div class="detail-actions"><button type="button" data-run-tag>将所选角色加入新收藏夹</button></div></div></div><div class="detail-actions"><button type="button" data-cancel>关闭</button></div></section>`;
     panel.appendChild(overlay);const close=()=>overlay.remove();overlay.querySelector('[data-close]').onclick=close;overlay.querySelector('[data-cancel]').onclick=close;overlay.addEventListener('click',e=>{if(e.target===overlay)close();});
     const authorPane=overlay.querySelector('#auto-author-pane'),tagPane=overlay.querySelector('#auto-tag-pane');overlay.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{const isTag=b.dataset.mode==='tag';authorPane.style.display=isTag?'none':'block';tagPane.style.display=isTag?'flex':'none';overlay.querySelectorAll('[data-mode]').forEach(x=>x.classList.toggle('active',x===b));});
     const authorList=overlay.querySelector('#author-folder-checks');overlay.querySelector('#author-folder-search').oninput=e=>{const q=e.target.value.toLowerCase();authorList.querySelectorAll('.author-organizer-row').forEach(r=>r.style.display=r.querySelector('.author-name').textContent.toLowerCase().includes(q)?'grid':'none');};overlay.querySelector('[data-author-all]').onclick=()=>{const rows=[...authorList.querySelectorAll('.author-organizer-row')].filter(r=>r.style.display!=='none'),all=rows.every(r=>r.querySelector('input').checked);rows.forEach(r=>r.querySelector('input').checked=!all);};
@@ -6343,7 +7740,7 @@
 
   // ================= 4.2.7：收藏夹页面（搜索名字/卡片、删除） =================
   // 删除接口（抓包确认）：DELETE /api/favorites/ ，请求内容 {"id": 收藏夹数字ID}，成功返回 {"success": true}。
-  let folderPageState = { folders: null, members: new Map(), loading: false, error: '', query: '', expanded: new Set() };
+  let folderPageState = { folders: null, members: new Map(), loading: false, error: '', query: '', expanded: new Set(), multi: false, picked: new Set(), deleting: false };
   async function requestFavoriteFolderCharacters(folderId) {
     const body = await apiRequest(`/api/favorites/?id=${encodeURIComponent(folderId)}`);
     const data = body?.data ?? body;
@@ -6358,26 +7755,58 @@
     }
     return out;
   }
-  function openFolderPage() { folderPageState.query = ''; folderPageState.expanded.clear(); const pg = panel.querySelector('#wardrobe-page'); if (pg) pg.innerHTML = ''; renderFolderPage(); if (!folderPageState.folders && !folderPageState.loading) void loadFolderPageData(); }
-  async function loadFolderPageData() {
-    folderPageState.loading = true; folderPageState.error = ''; renderFolderList();
+  function openFolderPage() { folderPageState.query = ''; folderPageState.expanded.clear(); const pg = panel.querySelector('#wardrobe-page'); if (pg) pg.innerHTML = ''; renderFolderPage(); void loadFolderCache().then(() => { renderFolderList(); const st = folderPageState; if (!st.loading && (!st.folders || st.folders.some(f => !Array.isArray(st.members.get(String(f.id)))))) void loadFolderPageData(st.folders ? 'continue' : 'refresh'); }); return; if (!folderPageState.folders && !folderPageState.loading) void loadFolderPageData(); }
+  // 4.4.0：收藏夹读取可暂停/继续，读过的内容存在本机（刷新网页也不用从头读）；一次只读一个、放慢速度，减少触发人机验证。
+  const FOLDER_CACHE_KEY = 'mufycard_folder_members_v1';
+  let folderCacheLoaded = false;
+  async function loadFolderCache() {
+    if (folderCacheLoaded) return; folderCacheLoaded = true;
     try {
-      const folders = await requestFavoriteFolders();
-      folderPageState.folders = folders; folderPageState.members = new Map();
+      const rec = await readListRecord(`${FOLDER_CACHE_KEY}:${ACCOUNT_CACHE_ID}`); const c = rec?.items;
+      if (c && Array.isArray(c.folders)) { folderPageState.folders = c.folders; folderPageState.members = new Map(Object.entries(c.members || {}).filter(([, v]) => Array.isArray(v))); folderPageState.savedAt = c.savedAt || 0; }
+    } catch (_) {}
+  }
+  let folderCacheTimer = 0;
+  function saveFolderCacheSoon() {
+    clearTimeout(folderCacheTimer);
+    folderCacheTimer = setTimeout(() => { const st = folderPageState; if (!st.folders) return; const members = {}; for (const [k, v] of st.members) if (Array.isArray(v)) members[k] = v; st.savedAt = Date.now(); void writeListRecord(`${FOLDER_CACHE_KEY}:${ACCOUNT_CACHE_ID}`, { folders: st.folders, members, savedAt: st.savedAt }).catch(() => {}); }, 400);
+  }
+  const folderCountOf = f => { const n = Number(f?.characterCount ?? f?.count ?? f?.total ?? f?.characterNum ?? f?.num); return Number.isFinite(n) ? n : null; };
+  async function loadFolderPageData(mode = 'refresh') {
+    const st = folderPageState; if (st.loading) return;
+    await loadFolderCache();
+    st.loading = true; st.paused = false; st.error = ''; st.pauseReason = ''; renderFolderList();
+    try {
+      if (mode === 'all') st.members = new Map();
+      if (mode !== 'continue' || !st.folders) {
+        const folders = await requestFavoriteFolders();
+        const keep = new Map();
+        for (const f of folders) { const old = st.members.get(String(f.id)); const n = folderCountOf(f); if (Array.isArray(old) && (n === null || n === old.length)) keep.set(String(f.id), old); }
+        st.folders = folders; st.members = keep; saveFolderCacheSoon();
+      }
       renderFolderList();
-      // 逐个读取收藏夹内容（同时最多 3 个），读完一个刷新一次，便于搜索里面的角色卡。
-      let cursor = 0;
-      const worker = async () => {
-        while (cursor < folders.length) {
-          const f = folders[cursor++];
-          try { folderPageState.members.set(String(f.id), await requestFavoriteFolderCharacters(f.id)); }
-          catch (e) { folderPageState.members.set(String(f.id), { error: e?.message || String(e) }); }
-          renderFolderList();
+      const todo = st.folders.filter(f => !Array.isArray(st.members.get(String(f.id))));
+      let streak = 0;
+      for (const f of todo) {
+        if (st.paused) break;
+        st.current = f.name || f.id; renderFolderList();
+        let ok = false;
+        for (let attempt = 0; attempt < 3 && !ok && !st.paused; attempt++) {
+          try { st.members.set(String(f.id), await requestFavoriteFolderCharacters(f.id)); ok = true; streak = 0; saveFolderCacheSoon(); }
+          catch (e) {
+            const msg = String(e?.message || e), kind = classifyDetailError(msg);
+            // 被限流或网站要求验证：自动暂停，不再继续请求，已读的都保留。
+            if (kind === 'ratelimit' || /HTTP 403|captcha|验证|<html|Unexpected token/i.test(msg)) { st.paused = true; st.pauseReason = kind === 'ratelimit' ? '网站提示请求太频繁' : '网站可能要求人机验证'; break; }
+            if (attempt === 2) { st.members.set(String(f.id), { error: msg }); streak++; }
+            else await sleep(1500 * (attempt + 1));
+          }
         }
-      };
-      await Promise.all([worker(), worker(), worker()]);
-    } catch (e) { folderPageState.error = e?.message || String(e); }
-    finally { folderPageState.loading = false; renderFolderList(); }
+        if (streak >= 3) { st.paused = true; st.pauseReason = '连续几个收藏夹读取失败'; }
+        renderFolderList();
+        await sleep(600); // 放慢一点，避免触发人机验证
+      }
+    } catch (e) { st.error = e?.message || String(e); }
+    finally { st.loading = false; st.current = ''; renderFolderList(); saveFolderCacheSoon(); }
   }
   async function deleteFavoriteFolder(folder) {
     const members = folderPageState.members.get(String(folder.id));
@@ -6389,13 +7818,41 @@
       const numericId = Number(folder.id);
       const result = await apiRequest('/api/favorites/', 'DELETE', { id: Number.isFinite(numericId) ? numericId : folder.id });
       if (result && typeof result === 'object' && result.success === false) throw new Error('网站返回删除未成功');
-      folderPageState.folders = (folderPageState.folders || []).filter(f => String(f.id) !== String(folder.id));
+      folderPageState.folders = (folderPageState.folders || []).filter(f => String(f.id) !== String(folder.id)); saveFolderCacheSoon();
       folderPageState.members.delete(String(folder.id));
       renderFolderList();
       showToast(`已删除收藏夹「${label}」。`, 'ok');
     } catch (e) {
       showToast(`删除失败：${e?.message || e}`, 'err');
     }
+  }
+  function btn2Retry() { return `<button type="button" data-folder-ctl="continue" style="margin-left:6px;padding:2px 8px;font-size:11px">重试</button>`; }
+  async function deletePickedFolders() {
+    const st = folderPageState; if (st.deleting) return;
+    const targets = (st.folders || []).filter(f => st.picked.has(String(f.id)));
+    if (!targets.length) { showToast('请先勾选要删除的收藏夹。', 'err'); return; }
+    const names = targets.slice(0, 8).map(f => `「${f.name || `收藏夹 ${f.id}`}」`).join('、') + (targets.length > 8 ? ` 等 ${targets.length} 个` : '');
+    if (!confirm(`确定删除这 ${targets.length} 个收藏夹吗？\n${names}\n\n只删除收藏夹本身，角色卡仍保留在你的 Mufy 收藏里。此操作会真实修改网站数据，无法撤销。`)) return;
+    if (!confirm(`再次确认：删除 ${targets.length} 个收藏夹？`)) return;
+    st.deleting = true; let ok = 0; const failed = [];
+    const status = panel.querySelector('#folder-status');
+    for (const f of targets) {
+      if (status) status.textContent = `正在删除 ${ok + failed.length + 1}/${targets.length}：${f.name || f.id}…`;
+      let done = false;
+      for (let attempt = 0; attempt < 3 && !done; attempt++) {
+        try {
+          const n = Number(f.id); const result = await apiRequest('/api/favorites/', 'DELETE', { id: Number.isFinite(n) ? n : f.id });
+          if (result && typeof result === 'object' && result.success === false) throw new Error('网站返回删除未成功');
+          done = true;
+        } catch (e) { const kind = classifyDetailError(String(e?.message || e)); if (attempt === 2 || kind !== 'ratelimit') { failed.push(`${f.name || f.id}：${String(e?.message || e).slice(0, 60)}`); break; } await sleep(3000 * (attempt + 1)); }
+      }
+      if (done) { ok++; saveFolderCacheSoon(); st.folders = (st.folders || []).filter(x => String(x.id) !== String(f.id)); st.members.delete(String(f.id)); st.picked.delete(String(f.id)); }
+      await sleep(250);
+    }
+    st.deleting = false; if (!st.picked.size) st.multi = false;
+    renderFolderList();
+    showToast(`已删除 ${ok} 个收藏夹${failed.length ? `，失败 ${failed.length} 个（还勾着，可以再试）` : ''}。`, failed.length ? 'err' : 'ok');
+    if (failed.length && status) status.innerHTML = `<span style="color:#ff9aa8">删除失败：${escapeHtml(failed.slice(0, 3).join('；'))}</span>`;
   }
   function renderFolderPage() {
     const page = panel.querySelector('#wardrobe-page');
@@ -6406,10 +7863,18 @@
     // 搜索框只建一次；之后只刷新列表，iOS/安卓输入时键盘不会被收起。
     if (!page.querySelector('#folder-page-root')) {
       page.innerHTML = `<div id="folder-page-root" style="display:contents"><div class="wardrobe-head"><button id="folder-back" type="button">← 返回</button><strong>📁 收藏夹</strong><button id="folder-refresh" type="button">刷新</button></div>
-        <div class="wardrobe-tools"><input id="folder-search" type="search" enterkeyhint="search" autocomplete="off" placeholder="搜索收藏夹名字或角色卡名字" style="flex:1;min-width:0;font-size:16px"></div>
+        <div class="wardrobe-tools"><input id="folder-search" type="search" enterkeyhint="search" autocomplete="off" placeholder="搜索收藏夹名字或角色卡名字" style="flex:1;min-width:0;font-size:16px"><button id="folder-multi" type="button" style="flex:0 0 auto">多选</button></div>
+        <div id="folder-multibar" style="display:none;gap:6px;align-items:center;padding:0 8px 6px;flex-wrap:wrap"><button id="folder-pick-all" type="button">全选当前列表</button><button id="folder-pick-none" type="button">全不选</button><button id="folder-del-picked" type="button" style="margin-left:auto;border-color:#ff9aa880;color:#ffb3bd">删除所选 0 个</button></div>
         <div style="flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch"><div id="folder-status" style="padding:2px 10px 6px;font-size:11px;color:var(--dim)"></div><div id="folder-list" style="display:grid;gap:7px;padding:0 8px 12px"></div></div></div>`;
       page.querySelector('#folder-back').onclick = showMorePage;
-      page.querySelector('#folder-refresh').onclick = () => { if (!st.loading) void loadFolderPageData(); };
+      page.querySelector('#folder-refresh').onclick = () => { if (!st.loading) void loadFolderPageData('refresh'); };
+      page.querySelector('#folder-status').addEventListener('click', e => {
+        const b = e.target.closest('[data-folder-ctl]'); if (!b) return;
+        const act = b.dataset.folderCtl;
+        if (act === 'pause') { st.paused = true; renderFolderList(); }
+        else if (act === 'continue') void loadFolderPageData('continue');
+        else if (act === 'all') { if (confirm('清空已读的内容，重新读取全部收藏夹？收藏夹多的话会比较久。')) void loadFolderPageData('all'); }
+      });
       const search = page.querySelector('#folder-search');
       search.value = st.query;
       let composing = false; // 中文拼音输入中不刷新
@@ -6417,6 +7882,12 @@
       search.addEventListener('compositionend', () => { composing = false; st.query = search.value; renderFolderList(); });
       search.addEventListener('input', () => { if (composing) return; st.query = search.value; renderFolderList(); });
       const list = page.querySelector('#folder-list');
+      // 4.3.8：批量删除收藏夹
+      page.querySelector('#folder-multi').onclick = () => { if (st.deleting) return; st.multi = !st.multi; st.picked.clear(); renderFolderList(); };
+      page.querySelector('#folder-pick-all').onclick = () => { list.querySelectorAll('[data-folder-pick]').forEach(c => st.picked.add(c.dataset.folderPick)); renderFolderList(); };
+      page.querySelector('#folder-pick-none').onclick = () => { st.picked.clear(); renderFolderList(); };
+      page.querySelector('#folder-del-picked').onclick = () => void deletePickedFolders();
+      list.addEventListener('change', e => { const c = e.target.closest('[data-folder-pick]'); if (!c) return; c.checked ? st.picked.add(c.dataset.folderPick) : st.picked.delete(c.dataset.folderPick); renderFolderList(); });
       list.addEventListener('click', e => {
         const t = e.target.closest('[data-folder-toggle],[data-folder-delete]'); if (!t) return;
         if (t.dataset.folderToggle) { const id = t.dataset.folderToggle; st.expanded.has(id) ? st.expanded.delete(id) : st.expanded.add(id); renderFolderList(); }
@@ -6443,15 +7914,23 @@
     const pending = folders.filter(f => !st.members.has(String(f.id))).length;
     const hl = text => { text = String(text); if (!q) return escapeHtml(text); const i = text.toLocaleLowerCase().indexOf(q); if (i < 0) return escapeHtml(text); return escapeHtml(text.slice(0, i)) + '<mark>' + escapeHtml(text.slice(i, i + q.length)) + '</mark>' + escapeHtml(text.slice(i + q.length)); };
     refresh.disabled = st.loading; refresh.textContent = st.loading ? '读取中…' : '刷新';
-    status.innerHTML = st.error ? `<span style="color:#ff9aa8">读取失败：${escapeHtml(st.error)}</span>` : st.folders ? `共 ${folders.length} 个收藏夹${pending ? `，还有 ${pending} 个正在读取内容（读完才能搜到里面的卡）` : ''}${q ? `；匹配 ${rows.length} 个` : ''}` : '正在读取收藏夹…';
+    { const mb = page.querySelector('#folder-multibar'), mbtn = page.querySelector('#folder-multi'), del = page.querySelector('#folder-del-picked');
+      if (mb) mb.style.display = st.multi ? 'flex' : 'none'; if (mbtn) { mbtn.textContent = st.multi ? '取消多选' : '多选'; mbtn.disabled = st.deleting; }
+      if (del) { del.textContent = st.deleting ? '正在删除…' : `删除所选 ${st.picked.size} 个`; del.disabled = st.deleting || !st.picked.size; } }
+    { const done = folders.length - pending; const btn = (act, t) => `<button type="button" data-folder-ctl="${act}" style="margin-left:6px;padding:2px 8px;font-size:11px">${t}</button>`;
+      const ctl = st.loading && !st.paused ? btn('pause', '⏸ 暂停') : pending ? btn('continue', '▶ 继续读取') : (st.folders ? btn('all', '全部重读') : '');
+      const saved = st.savedAt ? `（本机已存 ${done} 个，${(d => `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)(new Date(st.savedAt))} 更新）` : '';
+      st._ctl = st.folders ? `<div style="margin-top:3px">${st.loading && !st.paused ? `正在读取第 ${done + 1}/${folders.length} 个${st.current ? `「${escapeHtml(String(st.current).slice(0, 14))}」` : ''}…` : pending ? `已读 ${done}/${folders.length} 个${st.pauseReason ? `，<span style="color:#e6b86a">${escapeHtml(st.pauseReason)}，已自动暂停；过一会儿再点继续</span>` : '，已暂停'}` : `全部 ${folders.length} 个已读完${saved}`}${ctl}</div>` : ''; }
+    status.innerHTML = st.error ? `<span style="color:#ff9aa8">读取失败：${escapeHtml(st.error)}</span>${btn2Retry()}` : st.folders ? `共 ${folders.length} 个收藏夹${pending ? `，还有 ${pending} 个没读内容（读完才能搜到里面的卡）` : ''}${q ? `；匹配 ${rows.length} 个` : ''}${st._ctl}` : '正在读取收藏夹…';
     list.innerHTML = rows.map(({ f, members, all, nameHit, cardHits }) => {
       const id = String(f.id); const open = st.expanded.has(id) || (q && cardHits.length > 0);
       const shown = q && !nameHit ? cardHits : all;
-      const countText = Array.isArray(members) ? `${all.length} 张` : members?.error ? '读取失败' : '读取中…';
+      const countText = Array.isArray(members) ? `${all.length} 张` : members?.error ? '读取失败' : (st.loading && !st.paused ? '读取中…' : '未读取');
       return `<section style="border:1px solid var(--border);border-radius:9px;background:#ffffff06;overflow:hidden">
         <div style="display:flex;align-items:center;gap:6px;padding:8px">
+          ${st.multi ? `<input type="checkbox" data-folder-pick="${escapeHtml(id)}" ${st.picked.has(id) ? 'checked' : ''} ${st.deleting ? 'disabled' : ''} style="width:20px;height:20px;flex:0 0 20px;margin:0">` : ''}
           <button type="button" data-folder-toggle="${escapeHtml(id)}" style="flex:1;min-width:0;text-align:left;background:transparent;border:0;color:var(--fg);padding:4px 0;font-size:13px;overflow-wrap:anywhere">${open ? '▾' : '▸'} ${hl(f.name || `收藏夹 ${id}`)} <small style="color:var(--dim)">(${countText}${q && cardHits.length ? `，匹配 ${cardHits.length}` : ''})</small></button>
-          <button type="button" data-folder-delete="${escapeHtml(id)}" style="flex:0 0 auto">删除</button>
+          ${st.multi ? '' : `<button type="button" data-folder-delete="${escapeHtml(id)}" style="flex:0 0 auto">删除</button>`}
         </div>
         ${open ? `<div style="border-top:1px solid var(--border);padding:4px 8px 8px;display:grid;gap:3px">${shown.length ? shown.map(m => `<a href="${escapeHtml(new URL(`/chat?roleId=${encodeURIComponent(m.id)}`, location.origin).href)}" style="color:${m.deleted ? '#ff9aa8' : 'var(--fg)'};font-size:12px;text-decoration:none;padding:5px 2px;overflow-wrap:anywhere">${hl(m.name)}${m.deleted ? '（已失效）' : ''}</a>`).join('') : `<div style="font-size:12px;color:var(--dim)">${members?.error ? escapeHtml(members.error) : Array.isArray(members) ? '这个收藏夹是空的' : '正在读取…'}</div>`}</div>` : ''}
       </section>`;
@@ -6548,6 +8027,7 @@
   }
 
   async function addCharactersToFavoriteFolder(folderId, characterIds) {
+    try { folderPageState.members.delete(String(folderId)); saveFolderCacheSoon(); } catch (_) {} // 收藏夹内容变了，下次重读这一个
     const ids = [...new Set((characterIds || []).map(String).filter(Boolean))];
     if (!ids.length) return;
     await apiRequest('/api/favorites/characters', 'PUT', { folderId: Number(folderId) || folderId, addCharacterIds: ids });
@@ -6556,6 +8036,16 @@
   function normalizedAuthor(role) {
     const name = String(role?.authorName || '').trim().replace(/\s+/g, ' ');
     return name && name !== '未知作者' && name !== role?.name ? name : '';
+  }
+  // 4.3.8：按作者整理时用作者 ID 区分（同名不同人不会混到一起；作者改名也还是同一个人）。没有 ID 时才退回用名字。
+  function authorKeyOf(role) { const id = String(role?.authorId || '').trim(); if (id) return `id:${id}`; const n = normalizedAuthor(role); return n ? `name:${n}` : ''; }
+  function buildAuthorIndex(roles) {
+    const byKey = new Map();
+    for (const r of roles) { const k = authorKeyOf(r); if (!k) continue; const n = normalizedAuthor(r) || '未知作者'; if (!byKey.has(k)) byKey.set(k, { key: k, id: String(r.authorId || ''), names: new Map(), count: 0 }); const g = byKey.get(k); g.count++; g.names.set(n, (g.names.get(n) || 0) + 1); }
+    for (const g of byKey.values()) g.name = [...g.names.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const nameUse = new Map(); for (const g of byKey.values()) nameUse.set(g.name, (nameUse.get(g.name) || 0) + 1);
+    for (const g of byKey.values()) g.label = nameUse.get(g.name) > 1 && g.id ? `${g.name}·${g.id.slice(-4)}` : g.name;
+    return byKey;
   }
 
   async function organizeAuthorFolders(selectedAuthors = []) {
@@ -6568,12 +8058,13 @@
     try {
       const eligibleRoles = scannedRoles.filter(r => r.isFav && !roleIsDeleted(r));
       const rolesById = new Map(eligibleRoles.filter(r => r?.id != null).map(r => [String(r.id), r]));
+      const authorIndex = buildAuthorIndex(eligibleRoles);
       const groups = new Map();
       for (const role of eligibleRoles) {
-        const author = normalizedAuthor(role);
-        if (!author || !selected.has(author)) continue;
-        if (!groups.has(author)) groups.set(author, []);
-        groups.get(author).push(String(role.id));
+        const key = authorKeyOf(role);
+        if (!key || !selected.has(key)) continue;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(String(role.id));
       }
       if (!groups.size) { showToast('没有可识别作者名的角色。', 'err'); return; }
 
@@ -6589,7 +8080,7 @@
           let unknownIds = 0;
           for (const id of ids) {
             const role = rolesById.get(id);
-            const author = role && normalizedAuthor(role);
+            const author = role && authorKeyOf(role);
             if (author) authors.add(author); else unknownIds++;
           }
           details.set(String(folder.id), { folder, ids, authors, unknownIds, mixed: authors.size > 1 });
@@ -6600,12 +8091,13 @@
       }
 
       let created = 0, reused = 0, added = 0, skippedMixed = 0, failed = [];
-      for (const [author, roleIds] of groups) {
+      for (const [authorKey, roleIds] of groups) {
+        const author = authorIndex.get(authorKey)?.label || authorKey.replace(/^(id|name):/, '');
         const candidateDetails = [...details.values()].filter(d => {
           if (d.mixed || d.error || d.unknownIds > 0) return false;
           // 空收藏夹只有在名称与作者完全一致时才复用；非空收藏夹必须能确认所有角色都属于同一作者。
           if (d.ids.size === 0) return String(d.folder?.name || '').trim() === author;
-          return d.authors.size === 1 && d.authors.has(author);
+          return d.authors.size === 1 && d.authors.has(authorKey);
         });
         const mixedName = folders.some(f => String(f?.name || '').trim() === author && details.get(String(f.id))?.mixed);
         skippedMixed += mixedName ? 1 : 0;
@@ -6614,7 +8106,7 @@
           if (!folder) {
             folder = await createFavoriteFolder(author);
             folders.push(folder);
-            details.set(String(folder.id), { folder, ids: new Set(), authors: new Set([author]), unknownIds: 0, mixed: false });
+            details.set(String(folder.id), { folder, ids: new Set(), authors: new Set([authorKey]), unknownIds: 0, mixed: false });
             created++;
           } else reused++;
           const detail = details.get(String(folder.id));
@@ -6624,7 +8116,7 @@
             missing.forEach(id => detail.ids.add(String(id)));
             added += missing.length;
           }
-          detail.authors.add(author);
+          detail.authors.add(authorKey);
         } catch (e) {
           failed.push(`${author}：${e?.message || e}`);
         }
