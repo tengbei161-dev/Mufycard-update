@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         MufyCard 4.3.7
+// @name         MufyCard 4.4.0
 // @namespace    local.mufy.custom.scanner
-// @version      4.3.7
+// @version      4..4.0
 // @updateURL    https://raw.githubusercontent.com/tengbei161-dev/Mufycard-update/refs/heads/main/MufyCard_4_1.meta.js
 // @downloadURL  https://raw.githubusercontent.com/tengbei161-dev/Mufycard-update/refs/heads/main/MufyCard_4_1.user.js
 // @description  MufyCard 4.1 正式版
